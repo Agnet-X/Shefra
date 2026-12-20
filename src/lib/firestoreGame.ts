@@ -9,6 +9,7 @@ import {
   query,
   runTransaction,
   serverTimestamp,
+  setDoc,
   updateDoc,
   where,
   writeBatch,
@@ -401,19 +402,17 @@ export async function joinRoomFS(
   // Create player record first (required by security rules before listing room players)
   const roomData = roomSnap.data() as FirestoreRoomDoc;
   try {
-    await runTransaction(db, async (tx) => {
-      tx.set(playerRef, {
-        id: uid,
-        uid,
-        roomCode: code,
-        nickname: nickCheck.nickname,
-        team: 'spectator',
-        isLeader: false,
-        isHost: roomData.hostUid === uid,
-        connected: true,
-        joinedAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+    await setDoc(playerRef, {
+      id: uid,
+      uid,
+      roomCode: code,
+      nickname: nickCheck.nickname,
+      team: 'spectator',
+      isLeader: false,
+      isHost: roomData.hostUid === uid,
+      connected: true,
+      joinedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `rooms/${code}/players/${uid}`);
@@ -605,21 +604,47 @@ export function subscribeRoomFS(
   };
 }
 
-export async function renamePlayerFS(code: string, uid: string, rawNickname: string): Promise<ActionFeedback> {
+export interface RoomActionContext {
+  phase: PublicRoomState['phase'];
+  settings: LobbySettings;
+  players: PublicPlayer[];
+  roundNumber: number;
+}
+
+function getContextIds(ctx: RoomActionContext) {
+  const hostUid = ctx.players.find((p) => p.isHost)?.id ?? null;
+  const redLeaderUid = ctx.players.find((p) => p.team === 'red' && p.isLeader)?.id ?? null;
+  const blueLeaderUid = ctx.players.find((p) => p.team === 'blue' && p.isLeader)?.id ?? null;
+  return { hostUid, redLeaderUid, blueLeaderUid };
+}
+
+export async function renamePlayerFS(
+  code: string,
+  uid: string,
+  rawNickname: string,
+  currentPlayers?: PublicPlayer[]
+): Promise<ActionFeedback> {
   const nickCheck = sanitizeNickname(rawNickname);
   if (!nickCheck.valid) return { ok: false, errorAr: nickCheck.errorAr, errorEn: nickCheck.errorEn };
 
   try {
-    const q = query(collection(db, 'rooms', code, 'players'), where('roomCode', '==', code), limit(100));
-    const snap = await getDocs(q);
-    const players = snap.docs.map((d) => d.data() as FirestorePlayerDoc);
-    if (!isUniqueNickname(players, uid, nickCheck.nickname)) {
+    const existingList = currentPlayers
+      ? currentPlayers.map((p) => ({ uid: p.id, nickname: p.nickname }))
+      : (
+          await getDocs(
+            query(collection(db, 'rooms', code, 'players'), where('roomCode', '==', code), limit(100))
+          )
+        ).docs.map((d) => d.data() as FirestorePlayerDoc);
+
+    const norm = normalizeText(nickCheck.nickname);
+    if (existingList.some((p) => p.uid !== uid && normalizeText(p.nickname) === norm)) {
       return {
         ok: false,
         errorAr: 'هذا الاسم مستخدم بالفعل داخل الغرفة',
         errorEn: 'This nickname is already taken in this room',
       };
     }
+
     await updateDoc(doc(db, 'rooms', code, 'players', uid), {
       nickname: nickCheck.nickname,
       updatedAt: serverTimestamp(),
@@ -630,9 +655,30 @@ export async function renamePlayerFS(code: string, uid: string, rawNickname: str
   }
 }
 
-export async function updateLobbySettingsFS(code: string, patch: Partial<LobbySettings>): Promise<void> {
+export async function updateLobbySettingsFS(
+  code: string,
+  patch: Partial<LobbySettings>,
+  currentSettings?: LobbySettings
+): Promise<void> {
   const roomRef = doc(db, 'rooms', code);
   try {
+    if (currentSettings) {
+      const nextSettings: LobbySettings = {
+        ...currentSettings,
+        ...patch,
+      };
+      if (Array.isArray(patch.customWords)) {
+        nextSettings.customWords = patch.customWords.slice(0, 200);
+      }
+      await updateDoc(roomRef, {
+        settings: nextSettings,
+        cols: BOARD_MODES[nextSettings.mode].cols,
+        rows: BOARD_MODES[nextSettings.mode].rows,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(roomRef);
       if (!snap.exists()) return;
@@ -663,12 +709,37 @@ export async function assignTeamFS(
   code: string,
   actorUid: string,
   targetUid: string,
-  team: PlayerTeam
+  team: PlayerTeam,
+  ctx?: RoomActionContext
 ): Promise<ActionFeedback> {
   const roomRef = doc(db, 'rooms', code);
   const targetRef = doc(db, 'rooms', code, 'players', targetUid);
 
   try {
+    if (ctx) {
+      const { hostUid, redLeaderUid, blueLeaderUid } = getContextIds(ctx);
+      const target = ctx.players.find((p) => p.id === targetUid);
+      if (!target) return { ok: false };
+      if (hostUid !== actorUid && actorUid !== targetUid) return { ok: false };
+      if (target.team === team) return { ok: true };
+
+      const batch = writeBatch(db);
+      batch.update(targetRef, {
+        team,
+        isLeader: false,
+        updatedAt: serverTimestamp(),
+      });
+      if (target.isLeader && ctx.phase === 'lobby') {
+        batch.update(roomRef, {
+          redLeaderUid: redLeaderUid === targetUid ? null : redLeaderUid,
+          blueLeaderUid: blueLeaderUid === targetUid ? null : blueLeaderUid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      return { ok: true };
+    }
+
     await runTransaction(db, async (tx) => {
       const [roomSnap, targetSnap] = await Promise.all([tx.get(roomRef), tx.get(targetRef)]);
       if (!roomSnap.exists() || !targetSnap.exists()) return;
@@ -704,21 +775,34 @@ export async function assignLeaderFS(
   code: string,
   actorUid: string,
   targetUid: string,
-  team: Team
+  team: Team,
+  ctx?: RoomActionContext
 ): Promise<ActionFeedback> {
   const roomRef = doc(db, 'rooms', code);
   const targetRef = doc(db, 'rooms', code, 'players', targetUid);
 
   try {
-    const roomSnap = await getDoc(roomRef);
-    if (!roomSnap.exists()) return { ok: false, errorAr: 'الغرفة غير موجودة', errorEn: 'Room not found' };
-    const room = roomSnap.data() as FirestoreRoomDoc;
-    const isHost = room.hostUid === actorUid;
+    let hostUid: string | null;
+    let redLeaderUid: string | null;
+    let blueLeaderUid: string | null;
+
+    if (ctx) {
+      ({ hostUid, redLeaderUid, blueLeaderUid } = getContextIds(ctx));
+    } else {
+      const roomSnap = await getDoc(roomRef);
+      if (!roomSnap.exists()) return { ok: false, errorAr: 'الغرفة غير موجودة', errorEn: 'Room not found' };
+      const room = roomSnap.data() as FirestoreRoomDoc;
+      hostUid = room.hostUid;
+      redLeaderUid = room.redLeaderUid;
+      blueLeaderUid = room.blueLeaderUid;
+    }
+
+    const isHost = hostUid === actorUid;
     if (!isHost && actorUid !== targetUid) {
       return { ok: false, errorAr: 'هذا الإجراء للهوست فقط', errorEn: 'Host only' };
     }
 
-    const currentLeaderUid = team === 'red' ? room.redLeaderUid : room.blueLeaderUid;
+    const currentLeaderUid = team === 'red' ? redLeaderUid : blueLeaderUid;
     if (!isHost && currentLeaderUid && currentLeaderUid !== targetUid) {
       return {
         ok: false,
@@ -740,8 +824,8 @@ export async function assignLeaderFS(
       updatedAt: serverTimestamp(),
     });
     batch.update(roomRef, {
-      redLeaderUid: team === 'red' ? targetUid : room.redLeaderUid === targetUid ? null : room.redLeaderUid,
-      blueLeaderUid: team === 'blue' ? targetUid : room.blueLeaderUid === targetUid ? null : room.blueLeaderUid,
+      redLeaderUid: team === 'red' ? targetUid : redLeaderUid === targetUid ? null : redLeaderUid,
+      blueLeaderUid: team === 'blue' ? targetUid : blueLeaderUid === targetUid ? null : blueLeaderUid,
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
@@ -751,15 +835,35 @@ export async function assignLeaderFS(
   }
 }
 
-export async function resignLeaderFS(code: string, actorUid: string, targetUid: string): Promise<ActionFeedback> {
+export async function resignLeaderFS(
+  code: string,
+  actorUid: string,
+  targetUid: string,
+  ctx?: RoomActionContext
+): Promise<ActionFeedback> {
   const roomRef = doc(db, 'rooms', code);
   const targetRef = doc(db, 'rooms', code, 'players', targetUid);
 
   try {
-    const roomSnap = await getDoc(roomRef);
-    if (!roomSnap.exists()) return { ok: false };
-    const room = roomSnap.data() as FirestoreRoomDoc;
-    if (room.hostUid !== actorUid && actorUid !== targetUid) {
+    let hostUid: string | null;
+    let redLeaderUid: string | null;
+    let blueLeaderUid: string | null;
+    let phase: PublicRoomState['phase'];
+
+    if (ctx) {
+      ({ hostUid, redLeaderUid, blueLeaderUid } = getContextIds(ctx));
+      phase = ctx.phase;
+    } else {
+      const roomSnap = await getDoc(roomRef);
+      if (!roomSnap.exists()) return { ok: false };
+      const room = roomSnap.data() as FirestoreRoomDoc;
+      hostUid = room.hostUid;
+      redLeaderUid = room.redLeaderUid;
+      blueLeaderUid = room.blueLeaderUid;
+      phase = room.phase;
+    }
+
+    if (hostUid !== actorUid && actorUid !== targetUid) {
       return { ok: false, errorAr: 'غير مصرح', errorEn: 'Unauthorized' };
     }
 
@@ -768,10 +872,10 @@ export async function resignLeaderFS(code: string, actorUid: string, targetUid: 
       isLeader: false,
       updatedAt: serverTimestamp(),
     });
-    if (room.phase === 'lobby') {
+    if (phase === 'lobby') {
       batch.update(roomRef, {
-        redLeaderUid: room.redLeaderUid === targetUid ? null : room.redLeaderUid,
-        blueLeaderUid: room.blueLeaderUid === targetUid ? null : room.blueLeaderUid,
+        redLeaderUid: redLeaderUid === targetUid ? null : redLeaderUid,
+        blueLeaderUid: blueLeaderUid === targetUid ? null : blueLeaderUid,
         updatedAt: serverTimestamp(),
       });
     }
@@ -782,11 +886,16 @@ export async function resignLeaderFS(code: string, actorUid: string, targetUid: 
   }
 }
 
-export async function randomizeTeamsFS(code: string): Promise<void> {
+export async function randomizeTeamsFS(code: string, currentPlayers?: PublicPlayer[]): Promise<void> {
   try {
-    const q = query(collection(db, 'rooms', code, 'players'), where('roomCode', '==', code), limit(100));
-    const snap = await getDocs(q);
-    const players = shuffle(snap.docs.map((d) => d.data() as FirestorePlayerDoc));
+    const rawPlayers = currentPlayers
+      ? currentPlayers.map((p) => ({ uid: p.id }))
+      : (
+          await getDocs(
+            query(collection(db, 'rooms', code, 'players'), where('roomCode', '==', code), limit(100))
+          )
+        ).docs.map((d) => d.data() as FirestorePlayerDoc);
+    const players = shuffle(rawPlayers);
 
     const batch = writeBatch(db);
     players.forEach((p, idx) => {
@@ -807,11 +916,18 @@ export async function randomizeTeamsFS(code: string): Promise<void> {
   }
 }
 
-export async function randomizeLeadersFS(code: string): Promise<ActionFeedback> {
+export async function randomizeLeadersFS(
+  code: string,
+  currentPlayers?: PublicPlayer[]
+): Promise<ActionFeedback> {
   try {
-    const q = query(collection(db, 'rooms', code, 'players'), where('roomCode', '==', code), limit(100));
-    const snap = await getDocs(q);
-    const players = snap.docs.map((d) => d.data() as FirestorePlayerDoc);
+    const players = currentPlayers
+      ? currentPlayers.map((p) => ({ uid: p.id, team: p.team, isLeader: p.isLeader }))
+      : (
+          await getDocs(
+            query(collection(db, 'rooms', code, 'players'), where('roomCode', '==', code), limit(100))
+          )
+        ).docs.map((d) => d.data() as FirestorePlayerDoc);
     const reds = shuffle(players.filter((p) => p.team === 'red'));
     const blues = shuffle(players.filter((p) => p.team === 'blue'));
 
@@ -845,18 +961,32 @@ export async function randomizeLeadersFS(code: string): Promise<ActionFeedback> 
   }
 }
 
-export async function startGameFS(code: string): Promise<ActionFeedback> {
+export async function startGameFS(code: string, ctx?: RoomActionContext): Promise<ActionFeedback> {
   const roomRef = doc(db, 'rooms', code);
   const secretsRef = doc(db, 'rooms', code, 'secrets', 'map');
 
   try {
-    const [roomSnap, playersSnap] = await Promise.all([
-      getDoc(roomRef),
-      getDocs(query(collection(db, 'rooms', code, 'players'), where('roomCode', '==', code), limit(100))),
-    ]);
-    if (!roomSnap.exists()) return { ok: false };
-    const room = roomSnap.data() as FirestoreRoomDoc;
-    const players = playersSnap.docs.map((d) => d.data() as FirestorePlayerDoc);
+    let settings: LobbySettings;
+    let roundNumber: number;
+    let players: { uid: string; team: PlayerTeam; isLeader: boolean }[];
+
+    if (ctx) {
+      settings = ctx.settings;
+      roundNumber = ctx.roundNumber;
+      players = ctx.players.map((p) => ({ uid: p.id, team: p.team, isLeader: p.isLeader }));
+    } else {
+      const [roomSnap, playersSnap] = await Promise.all([
+        getDoc(roomRef),
+        getDocs(query(collection(db, 'rooms', code, 'players'), where('roomCode', '==', code), limit(100))),
+      ]);
+      if (!roomSnap.exists()) return { ok: false };
+      const room = roomSnap.data() as FirestoreRoomDoc;
+      settings = room.settings;
+      roundNumber = room.roundNumber ?? 0;
+      players = playersSnap.docs.map((d) => d.data() as FirestorePlayerDoc);
+    }
+
+    const room = { settings, roundNumber };
 
     const redLeader = players.find((p) => p.team === 'red' && p.isLeader);
     const blueLeader = players.find((p) => p.team === 'blue' && p.isLeader);

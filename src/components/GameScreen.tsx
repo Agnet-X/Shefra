@@ -26,6 +26,7 @@ interface GameScreenProps {
   me: PublicPlayer | null;
   leaderMap: LeaderMapPayload | null;
   lang: Language;
+  pendingCardIndex?: number | null;
   onSubmitClue: (word: string, num: number, isUnlimited: boolean) => void;
   onGuessCard: (index: number) => void;
   onChooseBombCard: (index: number) => void;
@@ -91,6 +92,7 @@ export function GameScreen({
   me,
   leaderMap,
   lang,
+  pendingCardIndex = null,
   onSubmitClue,
   onGuessCard,
   onChooseBombCard,
@@ -383,6 +385,7 @@ export function GameScreen({
             me={me}
             leaderMap={leaderMap}
             lang={lang}
+            pendingCardIndex={pendingCardIndex}
             onGuessCard={onGuessCard}
             onChooseBombCard={onChooseBombCard}
           />

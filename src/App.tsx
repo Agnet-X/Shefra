@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import type {
-  Language,
-  LeaderMapPayload,
-  LobbySettings,
-  PlayerTeam,
-  PublicRoomState,
-  Team,
+import {
+  BOARD_MODES,
+  type Language,
+  type LeaderMapPayload,
+  type LobbySettings,
+  type PlayerTeam,
+  type PublicRoomState,
+  type Team,
 } from '../shared/gameTypes.ts';
 import { formatEvent, TRANSLATIONS } from './lib/i18n.ts';
 import { auth, signInWithGoogle, signOutGoogle } from './lib/firebase.ts';
@@ -75,6 +76,7 @@ export default function App() {
   const [room, setRoom] = useState<PublicRoomState | null>(null);
   const [leaderMap, setLeaderMap] = useState<LeaderMapPayload | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingCardIndex, setPendingCardIndex] = useState<number | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const packCounts = useMemo(() => getClientWordPackCounts(), []);
@@ -354,67 +356,167 @@ export default function App() {
     }
   };
 
+  const buildRoomContext = (currentRoom: PublicRoomState) => ({
+    phase: currentRoom.phase,
+    settings: currentRoom.settings,
+    players: currentRoom.players,
+    roundNumber: currentRoom.roundNumber,
+  });
+
   const handleUpdateSettings = (patch: Partial<LobbySettings>) => {
-    if (!activeRoomCode) return;
-    void updateLobbySettingsFS(activeRoomCode, patch).catch(() =>
-      pushToast(TRANSLATIONS[lang].serverError, 'error')
+    if (!activeRoomCode || !room) return;
+    const prevSettings = room.settings;
+    const nextSettings: LobbySettings = { ...prevSettings, ...patch };
+    setRoom((prev) =>
+      prev
+        ? {
+            ...prev,
+            settings: nextSettings,
+            cols: BOARD_MODES[nextSettings.mode].cols,
+            rows: BOARD_MODES[nextSettings.mode].rows,
+          }
+        : prev
     );
+    void updateLobbySettingsFS(activeRoomCode, patch, prevSettings).catch(() => {
+      setRoom((prev) =>
+        prev
+          ? {
+              ...prev,
+              settings: prevSettings,
+              cols: BOARD_MODES[prevSettings.mode].cols,
+              rows: BOARD_MODES[prevSettings.mode].rows,
+            }
+          : prev
+      );
+      pushToast(TRANSLATIONS[lang].serverError, 'error');
+    });
   };
 
   const handleAssignTeam = (targetPlayerId: string, team: PlayerTeam) => {
-    if (!activeRoomCode || !user) return;
+    if (!activeRoomCode || !user || !room) return;
+    const prevPlayers = room.players;
+    const ctx = buildRoomContext(room);
     soundFX.click();
-    void assignTeamFS(activeRoomCode, user.uid, targetPlayerId, team)
-      .then(showFeedback)
-      .catch(() => pushToast(TRANSLATIONS[lang].serverError, 'error'));
+    setRoom((prev) =>
+      prev
+        ? {
+            ...prev,
+            players: prev.players.map((p) =>
+              p.id === targetPlayerId ? { ...p, team, isLeader: false } : p
+            ),
+          }
+        : prev
+    );
+    void assignTeamFS(activeRoomCode, user.uid, targetPlayerId, team, ctx)
+      .then((res) => {
+        if (!res.ok) setRoom((prev) => (prev ? { ...prev, players: prevPlayers } : prev));
+        showFeedback(res);
+      })
+      .catch(() => {
+        setRoom((prev) => (prev ? { ...prev, players: prevPlayers } : prev));
+        pushToast(TRANSLATIONS[lang].serverError, 'error');
+      });
   };
 
   const handleAssignLeader = (targetPlayerId: string, team: Team) => {
-    if (!activeRoomCode || !user) return;
+    if (!activeRoomCode || !user || !room) return;
+    const prevPlayers = room.players;
+    const ctx = buildRoomContext(room);
     soundFX.click();
-    void assignLeaderFS(activeRoomCode, user.uid, targetPlayerId, team)
-      .then(showFeedback)
-      .catch(() => pushToast(TRANSLATIONS[lang].serverError, 'error'));
+    setRoom((prev) =>
+      prev
+        ? {
+            ...prev,
+            players: prev.players.map((p) => {
+              if (p.id === targetPlayerId) return { ...p, team, isLeader: true };
+              if (p.team === team && p.isLeader && me?.isHost) return { ...p, isLeader: false };
+              return p;
+            }),
+          }
+        : prev
+    );
+    void assignLeaderFS(activeRoomCode, user.uid, targetPlayerId, team, ctx)
+      .then((res) => {
+        if (!res.ok) setRoom((prev) => (prev ? { ...prev, players: prevPlayers } : prev));
+        showFeedback(res);
+      })
+      .catch(() => {
+        setRoom((prev) => (prev ? { ...prev, players: prevPlayers } : prev));
+        pushToast(TRANSLATIONS[lang].serverError, 'error');
+      });
   };
 
   const handleResignLeader = (targetPlayerId: string) => {
-    if (!activeRoomCode || !user) return;
+    if (!activeRoomCode || !user || !room) return;
+    const prevPlayers = room.players;
+    const ctx = buildRoomContext(room);
     soundFX.click();
-    void resignLeaderFS(activeRoomCode, user.uid, targetPlayerId)
-      .then(showFeedback)
-      .catch(() => pushToast(TRANSLATIONS[lang].serverError, 'error'));
+    setRoom((prev) =>
+      prev
+        ? {
+            ...prev,
+            players: prev.players.map((p) =>
+              p.id === targetPlayerId ? { ...p, isLeader: false } : p
+            ),
+          }
+        : prev
+    );
+    void resignLeaderFS(activeRoomCode, user.uid, targetPlayerId, ctx)
+      .then((res) => {
+        if (!res.ok) setRoom((prev) => (prev ? { ...prev, players: prevPlayers } : prev));
+        showFeedback(res);
+      })
+      .catch(() => {
+        setRoom((prev) => (prev ? { ...prev, players: prevPlayers } : prev));
+        pushToast(TRANSLATIONS[lang].serverError, 'error');
+      });
   };
 
   const handleRandomizeTeams = () => {
-    if (!activeRoomCode) return;
+    if (!activeRoomCode || !room) return;
     soundFX.click();
-    void randomizeTeamsFS(activeRoomCode).catch(() =>
+    void randomizeTeamsFS(activeRoomCode, room.players).catch(() =>
       pushToast(TRANSLATIONS[lang].serverError, 'error')
     );
   };
 
   const handleRandomizeLeaders = () => {
-    if (!activeRoomCode) return;
+    if (!activeRoomCode || !room) return;
     soundFX.click();
-    void randomizeLeadersFS(activeRoomCode)
+    void randomizeLeadersFS(activeRoomCode, room.players)
       .then(showFeedback)
       .catch(() => pushToast(TRANSLATIONS[lang].serverError, 'error'));
   };
 
   const handleStartGame = () => {
-    if (!activeRoomCode) return;
+    if (!activeRoomCode || !room) return;
     soundFX.flip();
-    void startGameFS(activeRoomCode)
+    void startGameFS(activeRoomCode, buildRoomContext(room))
       .then(showFeedback)
       .catch(() => pushToast(TRANSLATIONS[lang].serverError, 'error'));
   };
 
   const handleRename = (nickname: string) => {
-    if (!activeRoomCode || !user) return;
+    if (!activeRoomCode || !user || !room) return;
+    const prevPlayers = room.players;
     saveStoredNickname(nickname);
-    void renamePlayerFS(activeRoomCode, user.uid, nickname)
-      .then(showFeedback)
-      .catch(() => pushToast(TRANSLATIONS[lang].serverError, 'error'));
+    setRoom((prev) =>
+      prev
+        ? {
+            ...prev,
+            players: prev.players.map((p) => (p.id === user.uid ? { ...p, nickname } : p)),
+          }
+        : prev
+    );
+    void renamePlayerFS(activeRoomCode, user.uid, nickname, prevPlayers)
+      .then((res) => {
+        if (!res.ok) setRoom((prev) => (prev ? { ...prev, players: prevPlayers } : prev));
+        showFeedback(res);
+      })
+      .catch(() => {
+        setRoom((prev) => (prev ? { ...prev, players: prevPlayers } : prev));
+        pushToast(TRANSLATIONS[lang].serverError, 'error');
+      });
   };
 
   const handleSubmitClue = (word: string, num: number, isUnlimited: boolean) => {
@@ -426,19 +528,23 @@ export default function App() {
   };
 
   const handleGuessCard = (cardIndex: number) => {
-    if (!activeRoomCode || !me) return;
+    if (!activeRoomCode || !me || pendingCardIndex !== null) return;
     soundFX.flip();
+    setPendingCardIndex(cardIndex);
     void guessCardFS(activeRoomCode, me, cardIndex)
       .then(showFeedback)
-      .catch(() => pushToast(TRANSLATIONS[lang].serverError, 'error'));
+      .catch(() => pushToast(TRANSLATIONS[lang].serverError, 'error'))
+      .finally(() => setPendingCardIndex(null));
   };
 
   const handleChooseBombCard = (cardIndex: number) => {
-    if (!activeRoomCode || !me) return;
+    if (!activeRoomCode || !me || pendingCardIndex !== null) return;
     soundFX.flip();
+    setPendingCardIndex(cardIndex);
     void chooseBombPenaltyCardFS(activeRoomCode, me, cardIndex, false)
       .then(showFeedback)
-      .catch(() => pushToast(TRANSLATIONS[lang].serverError, 'error'));
+      .catch(() => pushToast(TRANSLATIONS[lang].serverError, 'error'))
+      .finally(() => setPendingCardIndex(null));
   };
 
   const handleEndTurn = () => {
@@ -533,6 +639,7 @@ export default function App() {
           me={me}
           leaderMap={leaderMap}
           lang={lang}
+          pendingCardIndex={pendingCardIndex}
           onSubmitClue={handleSubmitClue}
           onGuessCard={handleGuessCard}
           onChooseBombCard={handleChooseBombCard}

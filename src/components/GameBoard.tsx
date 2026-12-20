@@ -6,6 +6,7 @@ interface GameBoardProps {
   me: PublicPlayer | null;
   leaderMap: LeaderMapPayload | null;
   lang: Language;
+  pendingCardIndex?: number | null;
   onGuessCard: (index: number) => void;
   onChooseBombCard: (index: number) => void;
 }
@@ -30,6 +31,7 @@ export function GameBoard({
   me,
   leaderMap,
   lang,
+  pendingCardIndex = null,
   onGuessCard,
   onChooseBombCard,
 }: GameBoardProps) {
@@ -131,11 +133,14 @@ export function GameBoard({
           const shownType =
             card.revealed || room.phase === 'finished' ? card.revealedType : secretType;
 
+          const isPending = pendingCardIndex === card.index && !card.revealed;
+
           return (
             <button
               key={card.index}
               type="button"
-              disabled={!canClickGuess && !canBombPick}
+              disabled={(!canClickGuess && !canBombPick) || pendingCardIndex !== null}
+              aria-busy={isPending}
               onClick={() => {
                 if (canBombPick) onChooseBombCard(card.index);
                 else if (canClickGuess) onGuessCard(card.index);
@@ -144,7 +149,9 @@ export function GameBoard({
                 isBig
                   ? 'min-h-[58px] sm:min-h-[70px] lg:min-h-[76px] px-1 py-1.5'
                   : 'min-h-[64px] sm:min-h-[82px] lg:min-h-[92px] px-1.5 py-2'
-              } ${card.revealed ? 'animate-card-reveal' : ''} ${getCardClasses(
+              } ${card.revealed ? 'animate-card-reveal' : ''} ${
+                isPending ? 'scale-[0.96] opacity-75 ring-3 ring-amber-400 animate-pulse' : ''
+              } ${getCardClasses(
                 card,
                 secretType,
                 canBombPick,
