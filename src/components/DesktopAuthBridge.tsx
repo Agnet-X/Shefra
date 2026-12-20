@@ -5,20 +5,42 @@ import { signInWithGoogleForBrowserBridge } from '../lib/firebase.ts';
 
 interface DesktopAuthBridgeProps {
   lang: Language;
-  port: number;
+  mode: 'desktop' | 'mobile';
+  port?: number;
   state: string;
 }
 
-export function DesktopAuthBridge({ lang, port, state }: DesktopAuthBridgeProps) {
+export function DesktopAuthBridge({ lang, mode, port, state }: DesktopAuthBridgeProps) {
   const isAr = lang === 'ar';
   const [status, setStatus] = useState<'idle' | 'working' | 'done' | 'error'>('idle');
   const [errorMsg, setErrorMsg] = useState('');
+  const [mobileReturnUrl, setMobileReturnUrl] = useState('');
 
   const handleLogin = async () => {
     setStatus('working');
     setErrorMsg('');
     try {
       const creds = await signInWithGoogleForBrowserBridge();
+
+      if (mode === 'mobile') {
+        const params = new URLSearchParams({
+          state,
+          idToken: creds.idToken,
+        });
+        if (creds.accessToken) {
+          params.set('accessToken', creds.accessToken);
+        }
+        const deepLink = `shefra://auth?${params.toString()}`;
+        setMobileReturnUrl(deepLink);
+        setStatus('done');
+        window.location.href = deepLink;
+        return;
+      }
+
+      if (!port) {
+        throw new Error('Missing loopback port');
+      }
+
       const res = await fetch(`http://127.0.0.1:${port}/callback`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -43,8 +65,8 @@ export function DesktopAuthBridge({ lang, port, state }: DesktopAuthBridgeProps)
       setStatus('error');
       setErrorMsg(
         isAr
-          ? 'تعذر إرسال تسجيل الدخول إلى برنامج شفرة. تأكد إن البرنامج مفتوح وجرّب مرة تانية.'
-          : 'Could not send sign-in back to the Shefra desktop app. Make sure the app is open and try again.'
+          ? 'تعذر إرسال تسجيل الدخول إلى تطبيق شفرة. تأكد إن التطبيق مفتوح وجرّب مرة تانية.'
+          : 'Could not send sign-in back to the Shefra app. Make sure the app is open and try again.'
       );
     }
   };
@@ -59,26 +81,38 @@ export function DesktopAuthBridge({ lang, port, state }: DesktopAuthBridgeProps)
         </div>
 
         {status === 'done' ? (
-          <div className="space-y-3 py-2">
+          <div className="space-y-4 py-2">
             <CheckCircle2 className="w-14 h-14 text-emerald-600 mx-auto" />
             <h1 className="font-display text-xl font-bold">
               {isAr ? 'تم تسجيل الدخول بنجاح!' : 'Signed in successfully!'}
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              {isAr
+              {mode === 'mobile'
+                ? isAr
+                  ? 'لو التطبيق مفتحش تلقائي، اضغط الزر بالأسفل للعودة إلى شفرة.'
+                  : 'If the app did not open automatically, tap below to return to Shefra.'
+                : isAr
                 ? 'يمكنك الآن إغلاق هذه الصفحة والعودة إلى برنامج شفرة على سطح المكتب.'
                 : 'You can close this tab and return to the Shefra desktop app.'}
             </p>
+            {mode === 'mobile' && mobileReturnUrl && (
+              <a
+                href={mobileReturnUrl}
+                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white font-display font-bold text-base transition-colors"
+              >
+                {isAr ? 'العودة إلى تطبيق شفرة' : 'Return to Shefra app'}
+              </a>
+            )}
           </div>
         ) : (
           <>
             <div className="space-y-2">
               <h1 className="font-display text-xl font-bold">
-                {isAr ? 'تسجيل الدخول لتطبيق شفرة' : 'Sign in to Shefra Desktop'}
+                {isAr ? 'تسجيل الدخول لتطبيق شفرة' : 'Sign in to Shefra App'}
               </h1>
               <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
                 {isAr
-                  ? 'اضغط الزر بالأسفل لاختيار حساب جوجل من المتصفح والعودة تلقائياً إلى البرنامج.'
+                  ? 'اضغط الزر بالأسفل لاختيار حساب جوجل من المتصفح والعودة تلقائياً إلى التطبيق.'
                   : 'Click below to pick a Google account in your browser and return automatically to the app.'}
               </p>
             </div>

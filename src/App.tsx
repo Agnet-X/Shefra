@@ -95,16 +95,24 @@ export default function App() {
     }, 3600);
   }, []);
 
-  // Detect Electron system-browser OAuth bridge parameters
-  const desktopAuthParams = useMemo(() => {
+  // Detect Windows EXE / Android APK system-browser OAuth bridge parameters
+  const appAuthParams = useMemo(() => {
     try {
       const params = new URLSearchParams(window.location.search);
-      if (params.get('desktop_auth') !== '1') return null;
-      const port = Number(params.get('port'));
       const state = params.get('state') ?? '';
-      if (!Number.isInteger(port) || port < 1024 || port > 65535) return null;
       if (!/^[a-f0-9]{32,128}$/i.test(state)) return null;
-      return { port, state };
+
+      if (params.get('desktop_auth') === '1') {
+        const port = Number(params.get('port'));
+        if (!Number.isInteger(port) || port < 1024 || port > 65535) return null;
+        return { mode: 'desktop' as const, port, state };
+      }
+
+      if (params.get('mobile_auth') === '1') {
+        return { mode: 'mobile' as const, port: undefined, state };
+      }
+
+      return null;
     } catch {
       return null;
     }
@@ -148,7 +156,7 @@ export default function App() {
 
   // Restore last room automatically once authenticated if ?room=CODE or stored room matches
   useEffect(() => {
-    if (desktopAuthParams || !authReady || !user || activeRoomCode) return;
+    if (appAuthParams || !authReady || !user || activeRoomCode) return;
     const saved = initialRoomFromUrl || getStoredRoom();
     const savedNick = getStoredNickname() || (user.displayName ?? '').trim().slice(0, 16);
     if (saved && saved.length === 5 && savedNick.length >= 2 && initialRoomFromUrl === saved) {
@@ -170,7 +178,7 @@ export default function App() {
           .finally(() => setBusy(false));
       }
     }
-  }, [desktopAuthParams, authReady, user, activeRoomCode, initialRoomFromUrl]);
+  }, [appAuthParams, authReady, user, activeRoomCode, initialRoomFromUrl]);
 
   // Subscribe to Firestore room updates
   useEffect(() => {
@@ -579,12 +587,13 @@ export default function App() {
     );
   };
 
-  if (desktopAuthParams) {
+  if (appAuthParams) {
     return (
       <DesktopAuthBridge
         lang={lang}
-        port={desktopAuthParams.port}
-        state={desktopAuthParams.state}
+        mode={appAuthParams.mode}
+        port={appAuthParams.port}
+        state={appAuthParams.state}
       />
     );
   }
