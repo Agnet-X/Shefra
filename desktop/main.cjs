@@ -111,51 +111,9 @@ function loadGame(win, roomCode) {
   });
 }
 
-function buildMenu(win) {
-  const template = [
-    {
-      label: 'شفرة',
-      submenu: [
-        {
-          label: 'إعادة التحميل (Reload)',
-          accelerator: 'CmdOrCtrl+R',
-          click: () => loadGame(win),
-        },
-        {
-          label: 'تغيير رابط الموقع (Set Server URL)',
-          click: () => showErrorScreen(win, getSavedAppUrl(), 'config'),
-        },
-        { type: 'separator' },
-        {
-          label: 'ملء الشاشة (Fullscreen)',
-          accelerator: 'F11',
-          click: () => win.setFullScreen(!win.isFullScreen()),
-        },
-        { type: 'separator' },
-        {
-          label: 'خروج (Quit)',
-          accelerator: 'CmdOrCtrl+Q',
-          click: () => app.quit(),
-        },
-      ],
-    },
-    {
-      label: 'تحرير',
-      submenu: [
-        { role: 'undo', label: 'تراجع' },
-        { role: 'redo', label: 'إعادة' },
-        { type: 'separator' },
-        { role: 'cut', label: 'قص' },
-        { role: 'copy', label: 'نسخ' },
-        { role: 'paste', label: 'لصق' },
-        { role: 'selectAll', label: 'تحديد الكل' },
-      ],
-    },
-  ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
-}
-
 function createWindow(initialRoomCode) {
+  Menu.setApplicationMenu(null);
+
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -164,6 +122,7 @@ function createWindow(initialRoomCode) {
     title: 'شفرة — Shefra',
     backgroundColor: '#0B1120',
     icon: path.join(__dirname, 'icon.png'),
+    autoHideMenuBar: true,
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -172,6 +131,8 @@ function createWindow(initialRoomCode) {
       sandbox: true,
     },
   });
+
+  win.removeMenu();
 
   const cleanUA = buildCleanUserAgent(win.webContents.getUserAgent());
   win.webContents.setUserAgent(cleanUA);
@@ -225,7 +186,20 @@ function createWindow(initialRoomCode) {
     showErrorScreen(win, validatedURL || getSavedAppUrl(), `${errorDescription} (${errorCode})`);
   });
 
-  buildMenu(win);
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    if (input.key === 'F11') {
+      event.preventDefault();
+      win.setFullScreen(!win.isFullScreen());
+    } else if (input.key === 'F5' || ((input.control || input.meta) && input.key.toLowerCase() === 'r')) {
+      event.preventDefault();
+      loadGame(win);
+    } else if ((input.control || input.meta) && input.key.toLowerCase() === 'q') {
+      event.preventDefault();
+      app.quit();
+    }
+  });
+
   loadGame(win, initialRoomCode);
   return win;
 }
