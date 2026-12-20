@@ -112,9 +112,9 @@ export function GameScreen({
   const [sideTab, setSideTab] = useState<'clues' | 'events' | 'players'>('clues');
   const [markMode, setMarkMode] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('shefra_mark_mode') === '1';
+      return localStorage.getItem('shefra_mark_mode') !== '0';
     } catch {
-      return false;
+      return true;
     }
   });
   const [markedIndices, setMarkedIndices] = useState<number[]>([]);
@@ -485,84 +485,124 @@ export function GameScreen({
           />
 
           {/* Spymaster Clue Input Panel */}
-          {isMyClueTurn && (
-            <form
-              onSubmit={handleClueSubmit}
-              className="p-4 rounded-2xl bg-white dark:bg-slate-900 border-2 border-slate-900/15 dark:border-slate-700 space-y-3"
-            >
-              <div className="text-sm font-display font-bold text-slate-900 dark:text-white">
-                {t.yourTurnClue}
-              </div>
-              <div className="flex flex-col sm:flex-row gap-2.5">
-                <input
-                  type="text"
-                  value={clueWord}
-                  onChange={(e) => setClueWord(e.target.value.replace(/\s+/g, ''))}
-                  placeholder={t.cluePlaceholder}
-                  className="flex-1 px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-base font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
+          {isMyClueTurn && (() => {
+            const maxClueChoice = Math.min(
+              GAME_CONFIG.CLUE_MAX_NUMBER,
+              Math.max(9, room.stats[room.currentTurn].remaining)
+            );
+            const activeTeamBtn =
+              room.currentTurn === 'red'
+                ? 'bg-red-700 text-white border-red-700 shadow-sm'
+                : 'bg-blue-700 text-white border-blue-700 shadow-sm';
+            const submitTeamBtn =
+              room.currentTurn === 'red'
+                ? 'bg-red-700 hover:bg-red-800'
+                : 'bg-blue-700 hover:bg-blue-800';
 
-                <div className="flex items-center gap-2">
-                  <select
-                    aria-label={t.clueNumber}
-                    disabled={isUnlimited}
-                    value={clueNum}
-                    onChange={(e) => setClueNum(Number(e.target.value))}
-                    className="h-11 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-code text-base font-bold text-slate-900 dark:text-white disabled:opacity-40"
-                  >
-                    {Array.from({ length: 10 }, (_, n) => (
-                      <option key={n} value={n}>
-                        {n}
-                      </option>
-                    ))}
-                  </select>
-
-                  <button
-                    type="button"
-                    onClick={() => setIsUnlimited((u) => !u)}
-                    title={isAr ? 'عدد غير محدود' : 'Unlimited guesses'}
-                    className={`h-11 px-3 rounded-xl border font-code text-base font-bold cursor-pointer transition-colors ${
-                      isUnlimited
-                        ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
-                        : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700'
-                    }`}
-                  >
-                    ∞
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowKeyboard((s) => !s)}
-                    className={`h-11 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
-                      showKeyboard
-                        ? 'bg-blue-700 text-white border-blue-700'
-                        : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700'
-                    }`}
-                    title={showKeyboard ? t.hideKeyboard : t.keyboard}
-                  >
-                    <Keyboard className="w-4 h-4" />
-                    <span className="hidden md:inline">{showKeyboard ? t.hideKeyboard : t.keyboard}</span>
-                  </button>
-
-                  <button
-                    type="submit"
-                    className={`h-11 px-5 rounded-xl text-white font-display font-bold text-sm inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
-                      room.currentTurn === 'red'
-                        ? 'bg-red-700 hover:bg-red-800'
-                        : 'bg-blue-700 hover:bg-blue-800'
-                    }`}
-                  >
-                    <Send className="w-4 h-4" />
-                    <span>{t.submitClue}</span>
-                  </button>
+            return (
+              <form
+                onSubmit={handleClueSubmit}
+                className="p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-slate-900 border-2 border-slate-900/15 dark:border-slate-700 space-y-3"
+              >
+                <div className="text-sm font-display font-bold text-slate-900 dark:text-white">
+                  {t.yourTurnClue}
                 </div>
-              </div>
 
-              {showKeyboard && (
-                <OnScreenKeyboard lang={lang} value={clueWord} onChange={setClueWord} />
-              )}
-            </form>
-          )}
+                {/* Row 1: Word Input + Keyboard + Send */}
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={clueWord}
+                    onChange={(e) => setClueWord(e.target.value.replace(/\s+/g, ''))}
+                    placeholder={t.cluePlaceholder}
+                    className="flex-1 min-w-0 px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-base font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowKeyboard((s) => !s)}
+                      className={`h-11 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                        showKeyboard
+                          ? 'bg-blue-700 text-white border-blue-700'
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700'
+                      }`}
+                      title={showKeyboard ? t.hideKeyboard : t.keyboard}
+                    >
+                      <Keyboard className="w-4 h-4" />
+                      <span className="hidden md:inline">{showKeyboard ? t.hideKeyboard : t.keyboard}</span>
+                    </button>
+
+                    <button
+                      type="submit"
+                      className={`flex-1 sm:flex-none h-11 px-5 rounded-xl text-white font-display font-bold text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${submitTeamBtn}`}
+                    >
+                      <Send className="w-4 h-4" />
+                      <span>{t.submitClue}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Row 2: Visible Tappable Number Picker (Team Guess Chances) */}
+                <div className="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-display font-bold text-slate-700 dark:text-slate-200">
+                      {isAr ? 'اختر عدد الكلمات (فرص التخمين للفريق):' : 'Choose clue number (team guesses):'}
+                    </span>
+                    <span className="font-code font-bold text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-lg tabular-nums">
+                      {isUnlimited
+                        ? isAr
+                          ? '∞ فرص مفتوحة'
+                          : '∞ Unlimited guesses'
+                        : isAr
+                        ? `${clueNum + 1} فرص (${clueNum} + 1 إضافية)`
+                        : `${clueNum + 1} guesses (${clueNum} + 1 bonus)`}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {Array.from({ length: maxClueChoice + 1 }, (_, n) => {
+                      const active = !isUnlimited && clueNum === n;
+                      return (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => {
+                            setIsUnlimited(false);
+                            setClueNum(n);
+                          }}
+                          className={`min-w-[38px] h-9 sm:min-w-[40px] sm:h-10 px-2 rounded-xl border font-code text-sm sm:text-base font-bold transition-colors cursor-pointer tabular-nums ${
+                            active
+                              ? activeTeamBtn
+                              : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                          }`}
+                        >
+                          {n}
+                        </button>
+                      );
+                    })}
+
+                    <button
+                      type="button"
+                      onClick={() => setIsUnlimited(true)}
+                      title={isAr ? 'عدد غير محدود' : 'Unlimited guesses'}
+                      className={`min-w-[44px] h-9 sm:h-10 px-3 rounded-xl border font-code text-base font-bold transition-colors cursor-pointer ${
+                        isUnlimited
+                          ? activeTeamBtn
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      ∞
+                    </button>
+                  </div>
+                </div>
+
+                {showKeyboard && (
+                  <OnScreenKeyboard lang={lang} value={clueWord} onChange={setClueWord} />
+                )}
+              </form>
+            );
+          })()}
 
           {/* Post-Game Stats Summary */}
           {room.phase === 'finished' && (

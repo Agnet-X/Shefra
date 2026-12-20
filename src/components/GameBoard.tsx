@@ -245,9 +245,10 @@ export function GameBoard({
                     e.stopPropagation();
                     onGuessCard(card.index);
                   }}
-                  className="mt-1.5 inline-flex items-center justify-center gap-0.5 px-2 py-0.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-[10px] sm:text-[11px] font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap"
+                  aria-label={isAr ? `تأكيد ${card.word}` : `Confirm ${card.word}`}
+                  className="mt-1.5 w-full max-w-[92%] inline-flex items-center justify-center gap-0.5 px-1.5 sm:px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-[10px] sm:text-xs font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <Check className="w-3 h-3" />
+                  <Check className="w-3 h-3 shrink-0" />
                   <span>{isAr ? 'تأكيد' : 'Confirm'}</span>
                 </button>
               )}
