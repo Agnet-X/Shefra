@@ -8,6 +8,8 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.ViewGroup
+import android.view.WindowInsets
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -15,6 +17,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -92,15 +95,27 @@ class MainActivity : Activity() {
             }
         }
 
-        setContentView(webView)
-        webView.setOnApplyWindowInsetsListener { view, insets ->
+        val container = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#0B1120"))
+            fitsSystemWindows = false
+            addView(
+                webView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+
+        container.setOnApplyWindowInsetsListener { view, insets ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val bars = insets.getInsets(
-                    android.view.WindowInsets.Type.systemBars() or
-                        android.view.WindowInsets.Type.displayCutout() or
-                        android.view.WindowInsets.Type.ime()
+                    WindowInsets.Type.systemBars() or
+                        WindowInsets.Type.displayCutout() or
+                        WindowInsets.Type.ime()
                 )
                 view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                WindowInsets.CONSUMED
             } else {
                 @Suppress("DEPRECATION")
                 view.setPadding(
@@ -109,9 +124,13 @@ class MainActivity : Activity() {
                     insets.systemWindowInsetRight,
                     insets.systemWindowInsetBottom
                 )
+                @Suppress("DEPRECATION")
+                insets.consumeSystemWindowInsets()
             }
-            insets
         }
+
+        setContentView(container)
+        container.requestApplyInsets()
 
         val initialRoom = extractRoomCode(intent?.data)
         val startUrl = if (initialRoom != null) {
