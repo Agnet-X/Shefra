@@ -41,10 +41,10 @@
           ]
         }
       ],
-      "icon": "icon.png",
-      "artifactName": "Shefra-${version}-${target}.${ext}"
+      "icon": "icon.png"
     },
     "nsis": {
+      "artifactName": "Shefra-Setup.exe",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
