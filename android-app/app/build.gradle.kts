@@ -24,12 +24,36 @@ android {
         buildConfig = true
     }
 
+    val keystoreFile = System.getenv("SHEFRA_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }?.let { file(it) }
+    val keystorePassword = System.getenv("SHEFRA_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    val keyAliasName = System.getenv("SHEFRA_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    val keyPasswordValue = System.getenv("SHEFRA_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    val hasReleaseSigning = keystoreFile != null && keystoreFile.exists() &&
+        keystorePassword != null && keyAliasName != null && keyPasswordValue != null
+
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = keystoreFile
+                storePassword = keystorePassword
+                keyAlias = keyAliasName
+                keyPassword = keyPasswordValue
+                enableV1Signing = true
+                enableV2Signing = true
+            }
+        }
+    }
+
     buildTypes {
         debug {
             isMinifyEnabled = false
         }
         release {
             isMinifyEnabled = false
+            isShrinkResources = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

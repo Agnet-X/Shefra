@@ -118,12 +118,49 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Android APK
-        working-directory: android-app
-        run: gradle assembleDebug --no-daemon --stacktrace -PappBuild=${{ needs.meta.outputs.build }} -PappVersion=${{ needs.meta.outputs.version }}
+      - name: Check Android release signing secrets
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "$KEYSTORE_B64" | tr -d '\r\n ' | base64 --decode > android-app/app/shefra-release.jks
+            if [ ! -s android-app/app/shefra-release.jks ]; then
+              echo "::error::Decoded ANDROID_KEYSTORE_BASE64 is empty. Check the secret value."
+              exit 1
+            fi
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "Persistent release keystore loaded — APK updates will install in-place."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Android signing secrets are not configured yet (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD). Falling back to temporary debug signing."
+          fi
 
-      - name: Rename APK
-        run: cp android-app/app/build/outputs/apk/debug/app-debug.apk Shefra-Android.apk
+      - name: Build Android APK (signed release)
+        if: steps.signing.outputs.enabled == 'true'
+        working-directory: android-app
+        env:
+          SHEFRA_KEYSTORE_FILE: ${{ github.workspace }}/android-app/app/shefra-release.jks
+          SHEFRA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SHEFRA_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SHEFRA_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          gradle assembleRelease --no-daemon --stacktrace -PappBuild=${{ needs.meta.outputs.build }} -PappVersion=${{ needs.meta.outputs.version }}
+          cp app/build/outputs/apk/release/app-release.apk ../Shefra-Android.apk
+
+      - name: Build Android APK (fallback debug)
+        if: steps.signing.outputs.enabled != 'true'
+        working-directory: android-app
+        run: |
+          gradle assembleDebug --no-daemon --stacktrace -PappBuild=${{ needs.meta.outputs.build }} -PappVersion=${{ needs.meta.outputs.version }}
+          cp app/build/outputs/apk/debug/app-debug.apk ../Shefra-Android.apk
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f android-app/app/shefra-release.jks
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
