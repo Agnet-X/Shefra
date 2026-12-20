@@ -1,4 +1,5 @@
 import {
+  CheckSquare,
   Clock,
   Crown,
   Keyboard,
@@ -7,6 +8,7 @@ import {
   Shield,
   SkipForward,
   Trophy,
+  X,
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
@@ -108,6 +110,14 @@ export function GameScreen({
   const [isUnlimited, setIsUnlimited] = useState(false);
   const [showKeyboard, setShowKeyboard] = useState(false);
   const [sideTab, setSideTab] = useState<'clues' | 'events' | 'players'>('clues');
+  const [markMode, setMarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('shefra_mark_mode') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [markedIndices, setMarkedIndices] = useState<number[]>([]);
 
   const turnSecondsLeft = useCountdown(room.turnEndsAt);
   const bombSecondsLeft = useCountdown(room.bombChoice?.endsAt ?? null);
@@ -118,6 +128,7 @@ export function GameScreen({
   const isMyTeamGuessPhase = Boolean(
     room.phase === 'guess' && me && me.team === room.currentTurn
   );
+  const isMyActiveGuesser = Boolean(isMyTeamGuessPhase && me && !me.isLeader);
   const isMyBombChoice = Boolean(
     room.phase === 'bomb_choice' &&
       room.bombChoice &&
@@ -126,12 +137,46 @@ export function GameScreen({
       me.team === room.bombChoice.choosingTeam
   );
 
-  // Clear draft clue when turn changes
+  // Clear draft clue and candidate marks when turn or phase changes
   useEffect(() => {
     if (!isMyClueTurn) {
       setShowKeyboard(false);
     }
-  }, [isMyClueTurn, room.turnNumber]);
+    setMarkedIndices([]);
+  }, [isMyClueTurn, room.turnNumber, room.phase]);
+
+  // Automatically remove revealed cards from candidate marks while keeping all others marked
+  useEffect(() => {
+    setMarkedIndices((prev) => {
+      if (prev.length === 0) return prev;
+      const filtered = prev.filter((idx) => !room.board[idx]?.revealed);
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [room.board]);
+
+  const toggleMarkMode = () => {
+    setMarkMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('shefra_mark_mode', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      if (!next) setMarkedIndices([]);
+      return next;
+    });
+  };
+
+  const handleToggleMark = (index: number) => {
+    setMarkedIndices((prev) =>
+      prev.includes(index) ? prev.filter((i) => i !== index) : [...prev, index]
+    );
+  };
+
+  const handleConfirmMarkedCard = (index: number) => {
+    setMarkedIndices((prev) => prev.filter((i) => i !== index));
+    onGuessCard(index);
+  };
 
   const handleClueSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -209,9 +254,9 @@ export function GameScreen({
         </div>
 
         {/* Center Turn Status & Timer */}
-        <div className="col-span-4 sm:col-span-6 p-3 sm:p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-center sm:justify-between gap-2 text-center sm:text-start">
-          <div className="min-w-0">
-            <div className="font-display font-bold text-xs sm:text-base text-slate-900 dark:text-white leading-tight truncate">
+        <div className="col-span-4 sm:col-span-6 p-2.5 sm:p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-center sm:justify-between gap-1.5 sm:gap-2 text-center sm:text-start overflow-hidden min-w-0">
+          <div className="w-full min-w-0 overflow-hidden">
+            <div className="font-display font-bold text-[11px] sm:text-base text-slate-900 dark:text-white leading-snug break-words line-clamp-2 sm:truncate">
               {turnLabel}
             </div>
             {room.settings.mode === 'big' && room.settings.enableBomb && (
@@ -357,15 +402,61 @@ export function GameScreen({
               </div>
 
               {isMyTeamGuessPhase && (
-                <button
-                  type="button"
-                  onClick={onEndTurn}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs sm:text-sm font-bold hover:bg-slate-800 dark:hover:bg-slate-100 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <SkipForward className="w-4 h-4" />
-                  <span>{t.endTurn}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {isMyActiveGuesser && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={toggleMarkMode}
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                          markMode
+                            ? 'bg-amber-500 text-slate-950 border-amber-500 hover:bg-amber-400'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        <CheckSquare className="w-3.5 h-3.5" />
+                        <span>
+                          {markMode
+                            ? isAr
+                              ? 'تحديد ثم تأكيد: مفعل'
+                              : 'Select & Confirm: ON'
+                            : isAr
+                            ? 'تحديد ثم تأكيد'
+                            : 'Select & Confirm'}
+                        </span>
+                      </button>
+
+                      {markMode && markedIndices.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setMarkedIndices([])}
+                          className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer whitespace-nowrap"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>{isAr ? `مسح (${markedIndices.length})` : `Clear (${markedIndices.length})`}</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={onEndTurn}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs sm:text-sm font-bold hover:bg-slate-800 dark:hover:bg-slate-100 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <SkipForward className="w-4 h-4" />
+                    <span>{t.endTurn}</span>
+                  </button>
+                </div>
               )}
+            </div>
+          )}
+
+          {isMyActiveGuesser && markMode && (
+            <div className="px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300/70 dark:border-amber-700/60 text-xs font-medium text-amber-900 dark:text-amber-200">
+              {isAr
+                ? 'اضغط على أي كروت لتحديدها مؤقتاً، وبعدين دوس زر «تأكيد» على الكارت اللي متأكد منه بس (والباقي يفضل محدد).'
+                : 'Tap cards to mark candidates, then tap "Confirm" on only the card you are sure about.'}
             </div>
           )}
 
@@ -386,7 +477,10 @@ export function GameScreen({
             leaderMap={leaderMap}
             lang={lang}
             pendingCardIndex={pendingCardIndex}
-            onGuessCard={onGuessCard}
+            markMode={isMyActiveGuesser && markMode}
+            markedIndices={markedIndices}
+            onToggleMark={handleToggleMark}
+            onGuessCard={handleConfirmMarkedCard}
             onChooseBombCard={onChooseBombCard}
           />
 

@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.webkit.JavascriptInterface
@@ -17,7 +18,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.FrameLayout
+import android.widget.LinearLayout
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -95,35 +96,72 @@ class MainActivity : Activity() {
             }
         }
 
-        val container = FrameLayout(this).apply {
+        val fallbackStatusBarPx = getStatusBarHeightPx()
+        val topSpacer = View(this).apply {
             setBackgroundColor(Color.parseColor("#0B1120"))
-            fitsSystemWindows = false
-            addView(
-                webView,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                fallbackStatusBarPx
+            )
+        }
+        val bottomSpacer = View(this).apply {
+            setBackgroundColor(Color.parseColor("#0B1120"))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0
             )
         }
 
-        container.setOnApplyWindowInsetsListener { view, insets ->
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0B1120"))
+            addView(topSpacer)
+            addView(
+                webView,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                )
+            )
+            addView(bottomSpacer)
+        }
+
+        container.setOnApplyWindowInsetsListener { _, insets ->
+            val topPx: Int
+            val bottomPx: Int
+            val leftPx: Int
+            val rightPx: Int
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val bars = insets.getInsets(
                     WindowInsets.Type.systemBars() or
                         WindowInsets.Type.displayCutout() or
                         WindowInsets.Type.ime()
                 )
-                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-                WindowInsets.CONSUMED
+                topPx = maxOf(bars.top, fallbackStatusBarPx)
+                bottomPx = bars.bottom
+                leftPx = bars.left
+                rightPx = bars.right
             } else {
                 @Suppress("DEPRECATION")
-                view.setPadding(
-                    insets.systemWindowInsetLeft,
-                    insets.systemWindowInsetTop,
-                    insets.systemWindowInsetRight,
-                    insets.systemWindowInsetBottom
-                )
+                topPx = maxOf(insets.systemWindowInsetTop, fallbackStatusBarPx)
+                @Suppress("DEPRECATION")
+                bottomPx = insets.systemWindowInsetBottom
+                @Suppress("DEPRECATION")
+                leftPx = insets.systemWindowInsetLeft
+                @Suppress("DEPRECATION")
+                rightPx = insets.systemWindowInsetRight
+            }
+
+            (topSpacer.layoutParams as LinearLayout.LayoutParams).height = topPx
+            topSpacer.requestLayout()
+            (bottomSpacer.layoutParams as LinearLayout.LayoutParams).height = bottomPx
+            bottomSpacer.requestLayout()
+            container.setPadding(leftPx, 0, rightPx, 0)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowInsets.CONSUMED
+            } else {
                 @Suppress("DEPRECATION")
                 insets.consumeSystemWindowInsets()
             }
@@ -176,6 +214,13 @@ class MainActivity : Activity() {
             return true
         }
         return true
+    }
+
+    private fun getStatusBarHeightPx(): Int {
+        val resourceId = resources.getIdentifier("status_bar_height", "dimen", "android")
+        val fromRes = if (resourceId > 0) resources.getDimensionPixelSize(resourceId) else 0
+        val minFallback = (28 * resources.displayMetrics.density).toInt()
+        return maxOf(fromRes, minFallback)
     }
 
     private fun extractRoomCode(uri: Uri?): String? {
