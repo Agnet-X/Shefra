@@ -7,6 +7,18 @@
       ]
     }
   ],
+  "redirects": [
+    {
+      "source": "/download/windows",
+      "destination": "https://github.com/Agnet-X/Shefra/releases/latest/download/Shefra-Setup.exe",
+      "permanent": false
+    },
+    {
+      "source": "/download/android",
+      "destination": "https://github.com/Agnet-X/Shefra/releases/latest/download/Shefra-Android.apk",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/(.*)",

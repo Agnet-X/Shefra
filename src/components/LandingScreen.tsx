@@ -254,8 +254,7 @@ export function LandingScreen({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <a
                   href={DEFAULT_EXE_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  download="Shefra-Setup.exe"
                   className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-800 dark:text-slate-100 transition-colors"
                 >
                   <Monitor className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
@@ -263,8 +262,7 @@ export function LandingScreen({
                 </a>
                 <a
                   href={DEFAULT_APK_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  download="Shefra-Android.apk"
                   className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-800 dark:text-slate-100 transition-colors"
                 >
                   <Smartphone className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
