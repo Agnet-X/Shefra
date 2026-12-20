@@ -3,6 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val appBuildProp = (project.findProperty("appBuild") as String?)?.toIntOrNull() ?: 0
+val appVersionProp = (project.findProperty("appVersion") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.0"
+
 android {
     namespace = "com.shefra.game"
     compileSdk = 35
@@ -11,8 +14,14 @@ android {
         applicationId = "com.shefra.game"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = maxOf(1, appBuildProp)
+        versionName = appVersionProp
+        buildConfigField("int", "APP_BUILD", appBuildProp.toString())
+        buildConfigField("String", "APP_VERSION", "\"$appVersionProp\"")
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {

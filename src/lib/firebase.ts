@@ -10,6 +10,19 @@ import {
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
+interface NativeUpdatePayload {
+  updateRequired: boolean;
+  mandatory: boolean;
+  offline?: boolean;
+  currentVersion: string;
+  currentBuild: number;
+  latestVersion: string;
+  latestBuild: number;
+  downloadUrl: string;
+  notesAr?: string;
+  notesEn?: string;
+}
+
 interface ShefraDesktopBridge {
   isDesktop?: boolean;
   startBrowserAuth?: () => Promise<{
@@ -18,6 +31,8 @@ interface ShefraDesktopBridge {
     accessToken?: string;
     error?: string;
   }>;
+  checkForUpdate?: () => Promise<NativeUpdatePayload>;
+  openUpdateUrl?: (url: string) => Promise<boolean>;
 }
 
 interface ShefraAndroidAuthResult {
@@ -30,6 +45,8 @@ interface ShefraAndroidAuthResult {
 interface ShefraAndroidBridge {
   isAndroid?: () => boolean;
   startBrowserAuth?: () => void;
+  checkForUpdate?: () => void;
+  openExternal?: (url: string) => void;
 }
 
 declare global {
@@ -37,6 +54,7 @@ declare global {
     shefraDesktop?: ShefraDesktopBridge;
     shefraAndroid?: ShefraAndroidBridge;
     __onShefraAndroidAuth?: (result: ShefraAndroidAuthResult) => void;
+    __onShefraAndroidUpdateCheck?: (result: NativeUpdatePayload) => void;
   }
 }
 

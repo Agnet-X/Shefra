@@ -51,6 +51,12 @@ import { LandingScreen } from './components/LandingScreen.tsx';
 import { LobbyScreen } from './components/LobbyScreen.tsx';
 import { GameScreen } from './components/GameScreen.tsx';
 import { DesktopAuthBridge } from './components/DesktopAuthBridge.tsx';
+import { ForceUpdateOverlay } from './components/ForceUpdateOverlay.tsx';
+import {
+  checkAppUpdate,
+  openUpdateDownload,
+  type UpdateCheckResult,
+} from './lib/updateChecker.ts';
 
 interface ToastItem {
   id: number;
@@ -79,6 +85,9 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [pendingCardIndex, setPendingCardIndex] = useState<number | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const lastUpdateCheckRef = useRef(0);
 
   const packCounts = useMemo(() => getClientWordPackCounts(), []);
   const langRef = useRef(lang);
@@ -144,6 +153,38 @@ export default function App() {
     setSoundMuted(muted);
     saveStoredMuted(muted);
   }, [muted]);
+
+  // Mandatory update check for native Windows EXE & Android APK (on startup, reconnect, and focus)
+  const runUpdateCheck = useCallback(async (force = false) => {
+    const now = Date.now();
+    if (!force && now - lastUpdateCheckRef.current < 30000) return;
+    lastUpdateCheckRef.current = now;
+    setCheckingUpdate(true);
+    try {
+      const res = await checkAppUpdate();
+      if (res?.updateRequired) {
+        setUpdateInfo(res);
+      } else if (res && !res.offline) {
+        setUpdateInfo(null);
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (appAuthParams) return;
+    void runUpdateCheck(true);
+
+    const onOnline = () => void runUpdateCheck(true);
+    const onFocus = () => void runUpdateCheck(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [appAuthParams, runUpdateCheck]);
 
   // Listen to Firebase Auth state
   useEffect(() => {
@@ -594,6 +635,18 @@ export default function App() {
         mode={appAuthParams.mode}
         port={appAuthParams.port}
         state={appAuthParams.state}
+      />
+    );
+  }
+
+  if (updateInfo?.updateRequired && updateInfo.mandatory) {
+    return (
+      <ForceUpdateOverlay
+        lang={lang}
+        info={updateInfo}
+        checking={checkingUpdate}
+        onDownload={() => openUpdateDownload(updateInfo)}
+        onRecheck={() => void runUpdateCheck(true)}
       />
     );
   }

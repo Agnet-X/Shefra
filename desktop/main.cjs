@@ -16,13 +16,22 @@ const AUTH_POPUP_HOSTS = [
 let mainWindow = null;
 let cancelActiveAuth = null;
 
+const RELEASE_VERSION_URL =
+  'https://github.com/Agnet-X/Shefra/releases/latest/download/version.json';
+const DEFAULT_EXE_URL =
+  'https://github.com/Agnet-X/Shefra/releases/latest/download/Shefra-Setup.exe';
+
 function loadBundledConfig() {
   try {
     const raw = fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8');
     const parsed = JSON.parse(raw);
-    return { appUrl: typeof parsed.appUrl === 'string' ? parsed.appUrl : 'https://shafra-game.vercel.app' };
+    return {
+      appUrl: typeof parsed.appUrl === 'string' ? parsed.appUrl : 'https://shafra-game.vercel.app',
+      version: typeof parsed.version === 'string' ? parsed.version : '1.0.0',
+      build: Number.isFinite(Number(parsed.build)) ? Number(parsed.build) : 0,
+    };
   } catch {
-    return { appUrl: 'https://shafra-game.vercel.app' };
+    return { appUrl: 'https://shafra-game.vercel.app', version: '1.0.0', build: 0 };
   }
 }
 
@@ -352,6 +361,71 @@ function startBrowserAuthLoopback(win) {
   });
 }
 
+async function checkForDesktopUpdate() {
+  const currentVersion = DEFAULT_CONFIG.version || '1.0.0';
+  const currentBuild = Number(DEFAULT_CONFIG.build) || 0;
+  const fallbackUrl = `${getSavedAppUrl()}/version.json`;
+  const candidates = [RELEASE_VERSION_URL, fallbackUrl];
+
+  for (const base of candidates) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      const res = await fetch(`${base}?t=${Date.now()}`, {
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      const data = await res.json();
+      const latestBuild = Number(data?.build) || 0;
+      const latestVersion = typeof data?.version === 'string' ? data.version : currentVersion;
+      const mandatory = data?.mandatory !== false;
+      const downloadUrl =
+        typeof data?.exeUrl === 'string' && data.exeUrl.startsWith('https://')
+          ? data.exeUrl
+          : DEFAULT_EXE_URL;
+
+      if (latestBuild > currentBuild) {
+        return {
+          updateRequired: true,
+          mandatory,
+          currentVersion,
+          currentBuild,
+          latestVersion,
+          latestBuild,
+          downloadUrl,
+          notesAr: typeof data?.notesAr === 'string' ? data.notesAr : '',
+          notesEn: typeof data?.notesEn === 'string' ? data.notesEn : '',
+        };
+      }
+
+      return {
+        updateRequired: false,
+        mandatory: false,
+        currentVersion,
+        currentBuild,
+        latestVersion,
+        latestBuild,
+        downloadUrl,
+      };
+    } catch {
+      // try next source
+    }
+  }
+
+  return {
+    updateRequired: false,
+    mandatory: false,
+    offline: true,
+    currentVersion,
+    currentBuild,
+    latestVersion: currentVersion,
+    latestBuild: currentBuild,
+    downloadUrl: DEFAULT_EXE_URL,
+  };
+}
+
 ipcMain.handle('shefra:get-app-url', () => getSavedAppUrl());
 ipcMain.handle('shefra:set-app-url', (_event, url) => {
   const saved = saveAppUrl(url);
@@ -367,6 +441,14 @@ ipcMain.handle('shefra:retry', () => {
   }
 });
 ipcMain.handle('shefra:start-browser-auth', () => startBrowserAuthLoopback(mainWindow));
+ipcMain.handle('shefra:check-update', () => checkForDesktopUpdate());
+ipcMain.handle('shefra:open-update-url', (_event, url) => {
+  if (typeof url === 'string' && url.startsWith('https://')) {
+    void shell.openExternal(url);
+    return true;
+  }
+  return false;
+});
 
 // Single instance lock + custom shefra:// deep link support
 const gotLock = app.requestSingleInstanceLock();

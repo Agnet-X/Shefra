@@ -16,6 +16,8 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -23,6 +25,10 @@ class MainActivity : Activity() {
     companion object {
         private const val APP_URL = "https://shafra-game.vercel.app"
         private const val APP_HOST = "shafra-game.vercel.app"
+        private const val RELEASE_VERSION_URL =
+            "https://github.com/Agnet-X/Shefra/releases/latest/download/version.json"
+        private const val DEFAULT_APK_URL =
+            "https://github.com/Agnet-X/Shefra/releases/latest/download/Shefra-Android.apk"
         private const val PREFS_NAME = "shefra_auth_prefs"
         private const val KEY_PENDING_STATE = "pending_oauth_state"
     }
@@ -279,9 +285,107 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun deliverUpdateResult(jsonPayload: String) {
+        val escaped = JSONObject.quote(jsonPayload)
+        runOnUiThread {
+            webView.evaluateJavascript(
+                "window.__onShefraAndroidUpdateCheck && window.__onShefraAndroidUpdateCheck(JSON.parse($escaped));",
+                null
+            )
+        }
+    }
+
+    private fun fetchJsonWithRedirects(urlStr: String): JSONObject? {
+        var currentUrl = urlStr
+        for (i in 0 until 5) {
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 7000
+                readTimeout = 7000
+                useCaches = false
+                setRequestProperty("Cache-Control", "no-cache")
+            }
+            try {
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val loc = conn.getHeaderField("Location") ?: return null
+                    currentUrl = loc
+                    continue
+                }
+                if (code !in 200..299) return null
+                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                return JSONObject(body)
+            } finally {
+                conn.disconnect()
+            }
+        }
+        return null
+    }
+
     inner class ShefraBridge {
         @JavascriptInterface
         fun isAndroid(): Boolean = true
+
+        @JavascriptInterface
+        fun openExternal(url: String) {
+            if (!url.startsWith("https://")) return
+            runOnUiThread {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                } catch (_: Exception) {
+                    // ignore
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun checkForUpdate() {
+            Thread {
+                val currentBuild = BuildConfig.APP_BUILD
+                val currentVersion = BuildConfig.APP_VERSION
+                val candidates = listOf(
+                    "$RELEASE_VERSION_URL?t=${System.currentTimeMillis()}",
+                    "$APP_URL/version.json?t=${System.currentTimeMillis()}"
+                )
+                for (url in candidates) {
+                    try {
+                        val data = fetchJsonWithRedirects(url) ?: continue
+                        val latestBuild = data.optInt("build", 0)
+                        val latestVersion = data.optString("version", currentVersion)
+                        val mandatory = data.optBoolean("mandatory", true)
+                        val rawApkUrl = data.optString("apkUrl", DEFAULT_APK_URL)
+                        val downloadUrl = if (rawApkUrl.startsWith("https://")) rawApkUrl else DEFAULT_APK_URL
+
+                        val result = JSONObject()
+                            .put("updateRequired", latestBuild > currentBuild)
+                            .put("mandatory", if (latestBuild > currentBuild) mandatory else false)
+                            .put("currentVersion", currentVersion)
+                            .put("currentBuild", currentBuild)
+                            .put("latestVersion", latestVersion)
+                            .put("latestBuild", latestBuild)
+                            .put("downloadUrl", downloadUrl)
+                            .put("notesAr", data.optString("notesAr", ""))
+                            .put("notesEn", data.optString("notesEn", ""))
+                        deliverUpdateResult(result.toString())
+                        return@Thread
+                    } catch (_: Exception) {
+                        // try fallback source
+                    }
+                }
+                val offline = JSONObject()
+                    .put("updateRequired", false)
+                    .put("mandatory", false)
+                    .put("offline", true)
+                    .put("currentVersion", currentVersion)
+                    .put("currentBuild", currentBuild)
+                    .put("latestVersion", currentVersion)
+                    .put("latestBuild", currentBuild)
+                    .put("downloadUrl", DEFAULT_APK_URL)
+                deliverUpdateResult(offline.toString())
+            }.start()
+        }
 
         @JavascriptInterface
         fun startBrowserAuth() {

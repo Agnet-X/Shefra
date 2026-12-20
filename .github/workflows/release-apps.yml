@@ -1,0 +1,201 @@
+name: Release Windows EXE & Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: 'Live Vercel URL (optional override)'
+        required: false
+        default: ''
+      notes_ar:
+        description: 'Arabic update note shown to players (optional)'
+        required: false
+        default: 'تم إصدار تحديث جديد للعبة شفرة — حدّث التطبيق للعب مع باقي اللاعبين.'
+      notes_en:
+        description: 'English update note shown to players (optional)'
+        required: false
+        default: 'A new Shefra update is available — update to play with updated players.'
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-apps
+  cancel-in-progress: true
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.ver.outputs.build }}
+      version: ${{ steps.ver.outputs.version }}
+      app_url: ${{ steps.ver.outputs.app_url }}
+    steps:
+      - name: Compute release version
+        id: ver
+        env:
+          INPUT_URL: ${{ github.event.inputs.app_url }}
+          VAR_URL: ${{ vars.SHEFRA_APP_URL }}
+        run: |
+          BUILD_NUM="${{ github.run_number }}"
+          VERSION="1.0.${BUILD_NUM}"
+          URL="${INPUT_URL:-${VAR_URL:-https://shafra-game.vercel.app}}"
+          URL="${URL%/}"
+          echo "build=${BUILD_NUM}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "app_url=${URL}" >> "$GITHUB_OUTPUT"
+          echo "Release version -> v${VERSION} (build ${BUILD_NUM}) -> ${URL}"
+
+  build-windows:
+    needs: meta
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Inject app URL and version
+        shell: pwsh
+        env:
+          APP_URL: ${{ needs.meta.outputs.app_url }}
+          APP_VERSION: ${{ needs.meta.outputs.version }}
+          APP_BUILD: ${{ needs.meta.outputs.build }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const url = new URL(process.env.APP_URL);
+            if (url.protocol !== 'https:') throw new Error('app_url must start with https://');
+            const cleanUrl = url.toString().replace(/\/+$/, '');
+            const version = process.env.APP_VERSION;
+            const build = Number(process.env.APP_BUILD);
+            fs.writeFileSync('desktop/config.json', JSON.stringify({ appUrl: cleanUrl, version, build }, null, 2) + '\n', 'utf8');
+            const pkg = JSON.parse(fs.readFileSync('desktop/package.json', 'utf8'));
+            pkg.version = version;
+            fs.writeFileSync('desktop/package.json', JSON.stringify(pkg, null, 2) + '\n', 'utf8');
+            console.log('Updated desktop config ->', cleanUrl, version, build);
+          "
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Build Windows EXE (Installer + Portable)
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win nsis portable --publish never
+
+      - name: Upload Windows EXE artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: shefra-windows-build
+          path: |
+            desktop/release/Shefra-Setup.exe
+            desktop/release/Shefra-Portable.exe
+          if-no-files-found: error
+
+  build-android:
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build Android APK
+        working-directory: android-app
+        run: gradle assembleDebug --no-daemon --stacktrace -PappBuild=${{ needs.meta.outputs.build }} -PappVersion=${{ needs.meta.outputs.version }}
+
+      - name: Rename APK
+        run: cp android-app/app/build/outputs/apk/debug/app-debug.apk Shefra-Android.apk
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: shefra-android-build
+          path: Shefra-Android.apk
+          if-no-files-found: error
+
+  publish-release:
+    needs: [meta, build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: shefra-windows-build
+          path: dist-release
+
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: shefra-android-build
+          path: dist-release
+
+      - name: Generate version.json
+        env:
+          APP_VERSION: ${{ needs.meta.outputs.version }}
+          APP_BUILD: ${{ needs.meta.outputs.build }}
+          REPO: ${{ github.repository }}
+          NOTES_AR: ${{ github.event.inputs.notes_ar || 'تم إصدار تحديث جديد للعبة شفرة — حدّث التطبيق للعب مع باقي اللاعبين.' }}
+          NOTES_EN: ${{ github.event.inputs.notes_en || 'A new Shefra update is available — update to play with updated players.' }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const repo = process.env.REPO;
+            const data = {
+              version: process.env.APP_VERSION,
+              build: Number(process.env.APP_BUILD),
+              mandatory: true,
+              notesAr: process.env.NOTES_AR,
+              notesEn: process.env.NOTES_EN,
+              exeUrl: 'https://github.com/' + repo + '/releases/latest/download/Shefra-Setup.exe',
+              apkUrl: 'https://github.com/' + repo + '/releases/latest/download/Shefra-Android.apk'
+            };
+            fs.writeFileSync('dist-release/version.json', JSON.stringify(data, null, 2) + '\n', 'utf8');
+            console.log(fs.readFileSync('dist-release/version.json', 'utf8'));
+          "
+
+      - name: Publish latest GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_VERSION: ${{ needs.meta.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          TAG="latest-release"
+          TITLE="Shefra v${APP_VERSION}"
+          NOTES="Automatic build for Shefra v${APP_VERSION} (Windows EXE & Android APK)."
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$REPO" --title "$TITLE" --notes "$NOTES" --latest
+            gh release upload "$TAG" --repo "$REPO" \
+              dist-release/Shefra-Setup.exe \
+              dist-release/Shefra-Portable.exe \
+              dist-release/Shefra-Android.apk \
+              dist-release/version.json \
+              --clobber
+          else
+            gh release create "$TAG" --repo "$REPO" \
+              dist-release/Shefra-Setup.exe \
+              dist-release/Shefra-Portable.exe \
+              dist-release/Shefra-Android.apk \
+              dist-release/version.json \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --latest
+          fi

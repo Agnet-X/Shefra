@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "build": 0,
+  "mandatory": true,
+  "notesAr": "تحديث جديد للعبة شفرة — حدّث التطبيق للعب مع باقي اللاعبين.",
+  "notesEn": "A new Shefra update is available — update to play with everyone.",
+  "exeUrl": "https://github.com/Agnet-X/Shefra/releases/latest/download/Shefra-Setup.exe",
+  "apkUrl": "https://github.com/Agnet-X/Shefra/releases/latest/download/Shefra-Android.apk"
+}
