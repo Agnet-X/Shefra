@@ -1,14 +1,19 @@
-import { ArrowLeft, ArrowRight, KeyRound, Plus, Users } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { ArrowLeft, ArrowRight, KeyRound, LogIn, LogOut, Plus, Users } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import type { User } from 'firebase/auth';
 import type { Language } from '../../shared/gameTypes.ts';
 import { sanitizeNickname } from '../../shared/clueValidation.ts';
 import { TRANSLATIONS } from '../lib/i18n.ts';
 
 interface LandingScreenProps {
   lang: Language;
+  user: User | null;
+  authReady: boolean;
   initialRoomCode: string;
   initialNickname: string;
   busy: boolean;
+  onSignIn: () => void;
+  onSignOut: () => void;
   onCreateRoom: (nickname: string) => void;
   onJoinRoom: (code: string, nickname: string) => void;
   onError: (msg: string) => void;
@@ -16,9 +21,13 @@ interface LandingScreenProps {
 
 export function LandingScreen({
   lang,
+  user,
+  authReady,
   initialRoomCode,
   initialNickname,
   busy,
+  onSignIn,
+  onSignOut,
   onCreateRoom,
   onJoinRoom,
   onError,
@@ -28,6 +37,13 @@ export function LandingScreen({
   const [mode, setMode] = useState<'choice' | 'create' | 'join'>(initialRoomCode ? 'join' : 'choice');
   const [nickname, setNickname] = useState(initialNickname);
   const [roomCode, setRoomCode] = useState(initialRoomCode);
+
+  useEffect(() => {
+    if (!nickname && user?.displayName) {
+      const cleaned = user.displayName.trim().slice(0, 16);
+      if (cleaned.length >= 2) setNickname(cleaned);
+    }
+  }, [user, nickname]);
 
   const BackIcon = isAr ? ArrowRight : ArrowLeft;
 
@@ -77,110 +93,149 @@ export function LandingScreen({
             </div>
           </div>
 
-          {mode === 'choice' && (
+          {!authReady ? (
+            <div className="py-6 text-center text-sm text-slate-500 dark:text-slate-400">
+              {isAr ? 'جارٍ التحقق من الجلسة…' : 'Checking session…'}
+            </div>
+          ) : !user ? (
             <div className="space-y-3">
               <button
                 type="button"
-                onClick={() => setMode('create')}
-                className="w-full flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-display font-bold text-base hover:bg-slate-800 dark:hover:bg-slate-100 transition-colors cursor-pointer"
+                disabled={busy}
+                onClick={onSignIn}
+                className="w-full flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-display font-bold text-base hover:bg-slate-800 dark:hover:bg-slate-100 disabled:opacity-60 transition-colors cursor-pointer"
               >
-                <Plus className="w-5 h-5" />
-                <span>{t.createRoom}</span>
+                <LogIn className="w-5 h-5" />
+                <span>{isAr ? 'تسجيل الدخول بحساب جوجل للعب' : 'Sign in with Google to play'}</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setMode('join')}
-                className="w-full flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 font-display font-bold text-base hover:bg-slate-200/80 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-              >
-                <KeyRound className="w-5 h-5" />
-                <span>{t.joinRoom}</span>
-              </button>
+              <p className="text-xs text-slate-500 dark:text-slate-400 text-center">
+                {isAr
+                  ? 'دخول سريع بضغطة واحدة للعب الجماعي الفوري عبر السحابة.'
+                  : 'One-tap sign-in for instant real-time cloud multiplayer rooms.'}
+              </p>
             </div>
-          )}
+          ) : (
+            <>
+              <div className="mb-5 pb-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
+                <span className="truncate font-medium">
+                  {user.displayName || user.email}
+                </span>
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 hover:underline font-bold cursor-pointer shrink-0"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'خروج' : 'Sign out'}</span>
+                </button>
+              </div>
 
-          {mode === 'create' && (
-            <form onSubmit={handleSubmitCreate} className="space-y-4 animate-pop">
-              <button
-                type="button"
-                onClick={() => setMode('choice')}
-                className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
-              >
-                <BackIcon className="w-4 h-4" />
-                <span>{t.back}</span>
-              </button>
-              <div>
-                <label htmlFor="create-nick" className="block text-sm font-bold text-slate-800 dark:text-slate-200 mb-1.5">
-                  {t.nickname}
-                </label>
-                <input
-                  id="create-nick"
-                  type="text"
-                  autoFocus
-                  maxLength={16}
-                  value={nickname}
-                  onChange={(e) => setNickname(e.target.value)}
-                  placeholder={t.nicknamePlaceholder}
-                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-base focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full px-6 py-3.5 rounded-xl bg-red-700 hover:bg-red-800 disabled:opacity-60 text-white font-display font-bold text-base transition-colors cursor-pointer"
-              >
-                {busy ? t.creating : t.createRoom}
-              </button>
-            </form>
-          )}
+              {mode === 'choice' && (
+                <div className="space-y-3">
+                  <button
+                    type="button"
+                    onClick={() => setMode('create')}
+                    className="w-full flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-display font-bold text-base hover:bg-slate-800 dark:hover:bg-slate-100 transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-5 h-5" />
+                    <span>{t.createRoom}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode('join')}
+                    className="w-full flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 font-display font-bold text-base hover:bg-slate-200/80 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                  >
+                    <KeyRound className="w-5 h-5" />
+                    <span>{t.joinRoom}</span>
+                  </button>
+                </div>
+              )}
 
-          {mode === 'join' && (
-            <form onSubmit={handleSubmitJoin} className="space-y-4 animate-pop">
-              <button
-                type="button"
-                onClick={() => setMode('choice')}
-                className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
-              >
-                <BackIcon className="w-4 h-4" />
-                <span>{t.back}</span>
-              </button>
-              <div>
-                <label htmlFor="join-code" className="block text-sm font-bold text-slate-800 dark:text-slate-200 mb-1.5">
-                  {t.roomCode}
-                </label>
-                <input
-                  id="join-code"
-                  type="text"
-                  dir="ltr"
-                  maxLength={5}
-                  value={roomCode}
-                  onChange={(e) => setRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
-                  placeholder={t.roomCodePlaceholder}
-                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white font-code text-lg font-semibold tracking-widest text-center uppercase focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
-                />
-              </div>
-              <div>
-                <label htmlFor="join-nick" className="block text-sm font-bold text-slate-800 dark:text-slate-200 mb-1.5">
-                  {t.nickname}
-                </label>
-                <input
-                  id="join-nick"
-                  type="text"
-                  autoFocus={Boolean(initialRoomCode)}
-                  maxLength={16}
-                  value={nickname}
-                  onChange={(e) => setNickname(e.target.value)}
-                  placeholder={t.nicknamePlaceholder}
-                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-base focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full px-6 py-3.5 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white font-display font-bold text-base transition-colors cursor-pointer"
-              >
-                {busy ? t.joining : t.enterLobby}
-              </button>
-            </form>
+              {mode === 'create' && (
+                <form onSubmit={handleSubmitCreate} className="space-y-4 animate-pop">
+                  <button
+                    type="button"
+                    onClick={() => setMode('choice')}
+                    className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+                  >
+                    <BackIcon className="w-4 h-4" />
+                    <span>{t.back}</span>
+                  </button>
+                  <div>
+                    <label htmlFor="create-nick" className="block text-sm font-bold text-slate-800 dark:text-slate-200 mb-1.5">
+                      {t.nickname}
+                    </label>
+                    <input
+                      id="create-nick"
+                      type="text"
+                      autoFocus
+                      maxLength={16}
+                      value={nickname}
+                      onChange={(e) => setNickname(e.target.value)}
+                      placeholder={t.nicknamePlaceholder}
+                      className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-base focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full px-6 py-3.5 rounded-xl bg-red-700 hover:bg-red-800 disabled:opacity-60 text-white font-display font-bold text-base transition-colors cursor-pointer"
+                  >
+                    {busy ? t.creating : t.createRoom}
+                  </button>
+                </form>
+              )}
+
+              {mode === 'join' && (
+                <form onSubmit={handleSubmitJoin} className="space-y-4 animate-pop">
+                  <button
+                    type="button"
+                    onClick={() => setMode('choice')}
+                    className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+                  >
+                    <BackIcon className="w-4 h-4" />
+                    <span>{t.back}</span>
+                  </button>
+                  <div>
+                    <label htmlFor="join-code" className="block text-sm font-bold text-slate-800 dark:text-slate-200 mb-1.5">
+                      {t.roomCode}
+                    </label>
+                    <input
+                      id="join-code"
+                      type="text"
+                      dir="ltr"
+                      maxLength={5}
+                      value={roomCode}
+                      onChange={(e) => setRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+                      placeholder={t.roomCodePlaceholder}
+                      className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white font-code text-lg font-semibold tracking-widest text-center uppercase focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="join-nick" className="block text-sm font-bold text-slate-800 dark:text-slate-200 mb-1.5">
+                      {t.nickname}
+                    </label>
+                    <input
+                      id="join-nick"
+                      type="text"
+                      autoFocus={Boolean(initialRoomCode)}
+                      maxLength={16}
+                      value={nickname}
+                      onChange={(e) => setNickname(e.target.value)}
+                      placeholder={t.nicknamePlaceholder}
+                      className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-base focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full px-6 py-3.5 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white font-display font-bold text-base transition-colors cursor-pointer"
+                  >
+                    {busy ? t.joining : t.enterLobby}
+                  </button>
+                </form>
+              )}
+            </>
           )}
         </section>
 
@@ -196,7 +251,7 @@ export function LandingScreen({
           <div className="relative z-10 p-6 sm:p-8 text-white">
             <div className="flex items-center gap-2 text-xs font-medium text-slate-200 mb-2">
               <Users className="w-4 h-4 text-amber-400" />
-              <span>{isAr ? 'لعب فوري بدون تسجيل' : 'Instant play, no sign-up'}</span>
+              <span>{isAr ? 'غرف سحابية لحظية مجاناً' : 'Instant real-time cloud rooms'}</span>
             </div>
             <p className="font-display text-lg sm:text-xl font-bold leading-snug text-white">
               {isAr

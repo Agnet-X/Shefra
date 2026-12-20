@@ -1,0 +1,250 @@
+{
+  "entities": {
+    "Room": {
+      "title": "Room",
+      "description": "Public multiplayer Shefra game room state, settings, board, clue log, events, and turn metadata.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[A-HJ-NP-Z2-9]{5}$",
+          "description": "Immutable 5-character room invite code."
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the current room host."
+        },
+        "phase": {
+          "type": "string",
+          "enum": ["lobby", "clue", "guess", "bomb_choice", "finished"],
+          "description": "Current game phase."
+        },
+        "settings": {
+          "type": "object",
+          "description": "Lobby configuration (mode, turnTimerSec, toggles, wordPack, customWords, startingTeamSetting)."
+        },
+        "startingTeam": {
+          "type": "string",
+          "enum": ["red", "blue"]
+        },
+        "currentTurn": {
+          "type": "string",
+          "enum": ["red", "blue"]
+        },
+        "turnNumber": {
+          "type": "number"
+        },
+        "cols": {
+          "type": "number"
+        },
+        "rows": {
+          "type": "number"
+        },
+        "board": {
+          "type": "array",
+          "description": "Bounded list of up to 42 public cards."
+        },
+        "currentClue": {
+          "type": "object",
+          "description": "Current clue object or null."
+        },
+        "guessesRemaining": {
+          "type": "number",
+          "description": "Remaining guesses for current clue or null when unlimited."
+        },
+        "clueHistory": {
+          "type": "array",
+          "description": "Bounded list of up to 60 clue entries."
+        },
+        "events": {
+          "type": "array",
+          "description": "Bounded list of up to 60 game event entries."
+        },
+        "pendingReflect": {
+          "type": "string",
+          "enum": ["red", "blue"],
+          "description": "Team affected by an armed reflector or null."
+        },
+        "bombsRevealed": {
+          "type": "number"
+        },
+        "bombChoice": {
+          "type": "object",
+          "description": "Pending opponent Spymaster bomb penalty choice or null."
+        },
+        "turnEndsAt": {
+          "type": "number",
+          "description": "Epoch milliseconds when current turn timer expires or null."
+        },
+        "winner": {
+          "type": "string",
+          "enum": ["red", "blue"]
+        },
+        "winReason": {
+          "type": "string",
+          "enum": ["all_revealed", "second_bomb"]
+        },
+        "teamStats": {
+          "type": "object",
+          "description": "Runtime shields, streaks, and stat counters for red and blue."
+        },
+        "stats": {
+          "type": "object",
+          "description": "Computed scoreboard stats for red and blue."
+        },
+        "roundNumber": {
+          "type": "number"
+        },
+        "redLeaderUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Current Red Spymaster UID or null."
+        },
+        "blueLeaderUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Current Blue Spymaster UID or null."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp of room creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": [
+        "code",
+        "hostUid",
+        "phase",
+        "settings",
+        "startingTeam",
+        "currentTurn",
+        "turnNumber",
+        "cols",
+        "rows",
+        "board",
+        "clueHistory",
+        "events",
+        "bombsRevealed",
+        "teamStats",
+        "stats",
+        "roundNumber",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomPlayer": {
+      "title": "RoomPlayer",
+      "description": "Player membership and role within a room.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomCode": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[A-HJ-NP-Z2-9]{5}$"
+        },
+        "nickname": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16
+        },
+        "team": {
+          "type": "string",
+          "enum": ["red", "blue", "spectator"]
+        },
+        "isLeader": {
+          "type": "boolean"
+        },
+        "isHost": {
+          "type": "boolean"
+        },
+        "connected": {
+          "type": "boolean"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "roomCode",
+        "nickname",
+        "team",
+        "isLeader",
+        "isHost",
+        "connected",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "SecretMap": {
+      "title": "SecretMap",
+      "description": "Secret card type assignments for the active round in a room.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[A-HJ-NP-Z2-9]{5}$"
+        },
+        "cards": {
+          "type": "array",
+          "description": "Bounded list of up to 42 secret card entries."
+        },
+        "lastSwappedIndex": {
+          "type": "number"
+        },
+        "lastSwappedAt": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["roomCode", "cards", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Public game rooms addressed strictly by 5-character invite code (no listing allowed)."
+    },
+    "/rooms/{roomCode}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/RoomPlayer" },
+      "description": "Players participating in or spectating a specific room."
+    },
+    "/rooms/{roomCode}/secrets/{secretDocId}": {
+      "schema": { "$ref": "#/entities/SecretMap" },
+      "description": "Round secret card map document ('map') accessible only to room participants."
+    }
+  }
+}

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import type {
-  GameEventLog,
   Language,
   LeaderMapPayload,
   LobbySettings,
@@ -9,20 +9,39 @@ import type {
   Team,
 } from '../shared/gameTypes.ts';
 import { formatEvent, TRANSLATIONS } from './lib/i18n.ts';
+import { auth, signInWithGoogle, signOutGoogle } from './lib/firebase.ts';
 import {
-  getSocket,
+  assignLeaderFS,
+  assignTeamFS,
+  chooseBombPenaltyCardFS,
+  createRoomFS,
+  endTurnFS,
+  guessCardFS,
+  handleTimerExpiryFS,
+  joinRoomFS,
+  leaveRoomFS,
+  randomizeLeadersFS,
+  randomizeTeamsFS,
+  renamePlayerFS,
+  resignLeaderFS,
+  returnToLobbyFS,
+  startGameFS,
+  submitClueFS,
+  subscribeRoomFS,
+  updateLobbySettingsFS,
+} from './lib/firestoreGame.ts';
+import { getClientWordPackCounts } from './lib/wordlists.ts';
+import {
   getStoredLang,
   getStoredMuted,
   getStoredNickname,
   getStoredRoom,
   getStoredTheme,
-  getStoredToken,
   saveStoredLang,
   saveStoredMuted,
   saveStoredNickname,
   saveStoredRoom,
   saveStoredTheme,
-  saveStoredToken,
 } from './lib/socket.ts';
 import { setSoundMuted, soundFX } from './lib/sound.ts';
 import { TopBar } from './components/TopBar.tsx';
@@ -46,16 +65,23 @@ export default function App() {
     return m;
   });
   const [rulesOpen, setRulesOpen] = useState(false);
+
+  // Firebase Auth gate
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+
+  // Active room state
+  const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
   const [room, setRoom] = useState<PublicRoomState | null>(null);
   const [leaderMap, setLeaderMap] = useState<LeaderMapPayload | null>(null);
-  const [myPlayerId, setMyPlayerId] = useState<string | null>(null);
-  const [packCounts, setPackCounts] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
+  const packCounts = useMemo(() => getClientWordPackCounts(), []);
   const langRef = useRef(lang);
   langRef.current = lang;
   const toastIdRef = useRef(1);
+  const lastSeenEventIdRef = useRef<string | null>(null);
 
   const pushToast = useCallback((message: string, tone: ToastItem['tone'] = 'info') => {
     if (!message) return;
@@ -67,14 +93,14 @@ export default function App() {
   }, []);
 
   // Read ?room=CODE from URL on first load
-  const initialRoomFromUrl = (() => {
+  const initialRoomFromUrl = useMemo(() => {
     try {
       const params = new URLSearchParams(window.location.search);
       return (params.get('room') ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
     } catch {
       return '';
     }
-  })();
+  }, []);
 
   // Sync document dir/lang & dark class
   useEffect(() => {
@@ -93,139 +119,225 @@ export default function App() {
     saveStoredMuted(muted);
   }, [muted]);
 
-  // Wire Socket.IO listeners
+  // Listen to Firebase Auth state
   useEffect(() => {
-    const socket = getSocket();
+    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+    });
+    return unsub;
+  }, []);
 
-    const onWordPacks = (counts: Record<string, number>) => {
-      setPackCounts(counts ?? {});
-    };
+  // Restore last room automatically once authenticated if ?room=CODE or stored room matches
+  useEffect(() => {
+    if (!authReady || !user || activeRoomCode) return;
+    const saved = initialRoomFromUrl || getStoredRoom();
+    const savedNick = getStoredNickname() || (user.displayName ?? '').trim().slice(0, 16);
+    if (saved && saved.length === 5 && savedNick.length >= 2 && initialRoomFromUrl === saved) {
+      // Only auto-rejoin on refresh when URL explicitly has ?room=CODE and user already joined it
+      const storedRoom = getStoredRoom();
+      if (storedRoom === saved) {
+        setBusy(true);
+        joinRoomFS(user.uid, saved, savedNick)
+          .then((res) => {
+            if (res.ok && res.code) {
+              setActiveRoomCode(res.code);
+            } else {
+              saveStoredRoom('');
+            }
+          })
+          .catch(() => {
+            saveStoredRoom('');
+          })
+          .finally(() => setBusy(false));
+      }
+    }
+  }, [authReady, user, activeRoomCode, initialRoomFromUrl]);
 
-    const onJoined = (payload: { code: string; playerId: string; token: string; reconnected: boolean }) => {
-      setMyPlayerId(payload.playerId);
-      saveStoredToken(payload.token);
-      saveStoredRoom(payload.code);
+  // Subscribe to Firestore room updates
+  useEffect(() => {
+    if (!authReady || !user || !activeRoomCode) return;
+    lastSeenEventIdRef.current = null;
+
+    const unsubscribe = subscribeRoomFS(activeRoomCode, {
+      onRoom: (nextRoom) => {
+        setRoom(nextRoom);
+        if (!nextRoom) {
+          setActiveRoomCode(null);
+          saveStoredRoom('');
+          return;
+        }
+        // Sound & toast for newly arrived game event
+        const newest = nextRoom.events[nextRoom.events.length - 1];
+        if (newest && newest.id !== lastSeenEventIdRef.current) {
+          const isInitial = lastSeenEventIdRef.current === null;
+          lastSeenEventIdRef.current = newest.id;
+          if (!isInitial) {
+            const currentLang = langRef.current;
+            switch (newest.type) {
+              case 'reveal_own':
+                soundFX.correct();
+                break;
+              case 'reveal_opponent':
+              case 'reveal_neutral':
+                soundFX.wrong();
+                break;
+              case 'shield_earned':
+                soundFX.shieldGain();
+                pushToast(formatEvent(newest, currentLang), 'success');
+                break;
+              case 'shield_used':
+              case 'bomb_shield_saved':
+              case 'reflector_shield_saved':
+                soundFX.shieldUse();
+                pushToast(formatEvent(newest, currentLang), 'success');
+                break;
+              case 'reflector_triggered':
+              case 'reflector_reflected':
+                soundFX.reflector();
+                pushToast(formatEvent(newest, currentLang), 'info');
+                break;
+              case 'bomb_penalty_start':
+              case 'bomb_instant_loss':
+              case 'bomb_penalty_safety':
+                soundFX.bomb();
+                pushToast(formatEvent(newest, currentLang), 'error');
+                break;
+              case 'win':
+                soundFX.win();
+                break;
+              default:
+                break;
+            }
+          }
+        }
+      },
+      onLeaderMap: (map) => setLeaderMap(map),
+      onError: () => {
+        pushToast(TRANSLATIONS[langRef.current].serverError, 'error');
+      },
+    });
+
+    return unsubscribe;
+  }, [authReady, user, activeRoomCode, pushToast]);
+
+  const me = room?.players.find((p) => p.id === user?.uid) ?? null;
+
+  // Host triggers automatic turn timer / 10s bomb timeout cleanly via Firestore transaction
+  useEffect(() => {
+    if (!room || !me?.isHost || !activeRoomCode) return;
+
+    if (room.phase === 'bomb_choice' && room.bombChoice) {
+      const waitMs = Math.max(0, room.bombChoice.endsAt - Date.now()) + 150;
+      const timer = setTimeout(() => {
+        void chooseBombPenaltyCardFS(activeRoomCode, null, null, true);
+      }, waitMs);
+      return () => clearTimeout(timer);
+    }
+
+    if ((room.phase === 'clue' || room.phase === 'guess') && room.turnEndsAt) {
+      const waitMs = Math.max(0, room.turnEndsAt - Date.now()) + 200;
+      const timer = setTimeout(() => {
+        void handleTimerExpiryFS(activeRoomCode);
+      }, waitMs);
+      return () => clearTimeout(timer);
+    }
+  }, [room?.phase, room?.turnEndsAt, room?.bombChoice?.endsAt, me?.isHost, activeRoomCode]);
+
+  const showFeedback = (res: { ok: boolean; errorAr?: string; errorEn?: string }) => {
+    if (!res.ok) {
+      const msg = langRef.current === 'ar' ? res.errorAr : res.errorEn;
+      if (msg) pushToast(msg, 'error');
+    }
+  };
+
+  const handleSignIn = async () => {
+    setBusy(true);
+    try {
+      await signInWithGoogle();
+    } catch {
+      pushToast(lang === 'ar' ? 'تعذر تسجيل الدخول بحساب جوجل' : 'Google sign-in failed', 'error');
+    } finally {
       setBusy(false);
+    }
+  };
 
-      // Update URL cleanly with ?room=CODE
+  const handleSignOut = async () => {
+    if (activeRoomCode && user) {
       try {
-        const url = new URL(window.location.href);
-        url.searchParams.set('room', payload.code);
-        window.history.replaceState({}, '', url.toString());
+        await leaveRoomFS(activeRoomCode, user.uid);
       } catch {
         // ignore
       }
-
-      if (payload.reconnected) {
-        pushToast(TRANSLATIONS[langRef.current].reconnectedToast, 'success');
-      }
-    };
-
-    const onState = (state: PublicRoomState) => {
-      setRoom(state);
-    };
-
-    const onLeaderMap = (map: LeaderMapPayload | null) => {
-      setLeaderMap(map);
-    };
-
-    const onEvent = (ev: GameEventLog) => {
-      const currentLang = langRef.current;
-      switch (ev.type) {
-        case 'reveal_own':
-          soundFX.correct();
-          break;
-        case 'reveal_opponent':
-        case 'reveal_neutral':
-          soundFX.wrong();
-          break;
-        case 'shield_earned':
-          soundFX.shieldGain();
-          pushToast(formatEvent(ev, currentLang), 'success');
-          break;
-        case 'shield_used':
-        case 'bomb_shield_saved':
-        case 'reflector_shield_saved':
-          soundFX.shieldUse();
-          pushToast(formatEvent(ev, currentLang), 'success');
-          break;
-        case 'reflector_triggered':
-        case 'reflector_reflected':
-          soundFX.reflector();
-          pushToast(formatEvent(ev, currentLang), 'info');
-          break;
-        case 'bomb_penalty_start':
-        case 'bomb_instant_loss':
-        case 'bomb_penalty_safety':
-          soundFX.bomb();
-          pushToast(formatEvent(ev, currentLang), 'error');
-          break;
-        case 'win':
-          soundFX.win();
-          break;
-        default:
-          break;
-      }
-    };
-
-    const onHostChanged = (payload: { newHostNickname: string }) => {
-      pushToast(`${TRANSLATIONS[langRef.current].hostChangedToast} ${payload.newHostNickname}`, 'info');
-    };
-
-    const onError = (payload: { messageAr?: string; messageEn?: string }) => {
-      setBusy(false);
-      const msg = langRef.current === 'ar' ? payload.messageAr : payload.messageEn;
-      pushToast(msg ?? TRANSLATIONS[langRef.current].serverError, 'error');
-    };
-
-    const onReconnect = () => {
-      const savedRoom = getStoredRoom();
-      const savedNick = getStoredNickname();
-      const token = getStoredToken();
-      if (savedRoom && savedNick && token) {
-        socket.emit('room:join', { code: savedRoom, nickname: savedNick, token });
-      }
-    };
-
-    socket.on('meta:wordpacks', onWordPacks);
-    socket.on('room:joined', onJoined);
-    socket.on('room:state', onState);
-    socket.on('room:leaderMap', onLeaderMap);
-    socket.on('game:event', onEvent);
-    socket.on('host:changed', onHostChanged);
-    socket.on('error', onError);
-    socket.io.on('reconnect', onReconnect);
-
-    return () => {
-      socket.off('meta:wordpacks', onWordPacks);
-      socket.off('room:joined', onJoined);
-      socket.off('room:state', onState);
-      socket.off('room:leaderMap', onLeaderMap);
-      socket.off('game:event', onEvent);
-      socket.off('host:changed', onHostChanged);
-      socket.off('error', onError);
-      socket.io.off('reconnect', onReconnect);
-    };
-  }, [pushToast]);
-
-  const handleCreateRoom = (nickname: string) => {
-    setBusy(true);
-    saveStoredNickname(nickname);
-    getSocket().emit('room:create', { nickname, token: getStoredToken() });
-  };
-
-  const handleJoinRoom = (code: string, nickname: string) => {
-    setBusy(true);
-    saveStoredNickname(nickname);
-    getSocket().emit('room:join', { code, nickname, token: getStoredToken() });
-  };
-
-  const handleLeaveRoom = () => {
-    getSocket().emit('room:leave');
-    saveStoredRoom('');
+    }
+    setActiveRoomCode(null);
     setRoom(null);
     setLeaderMap(null);
-    setMyPlayerId(null);
+    saveStoredRoom('');
+    await signOutGoogle();
+  };
+
+  const handleCreateRoom = async (nickname: string) => {
+    if (!user) return;
+    setBusy(true);
+    try {
+      saveStoredNickname(nickname);
+      const res = await createRoomFS(user.uid, nickname);
+      if (res.ok && res.code) {
+        saveStoredRoom(res.code);
+        setActiveRoomCode(res.code);
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set('room', res.code);
+          window.history.replaceState({}, '', url.toString());
+        } catch {
+          // ignore
+        }
+      } else {
+        showFeedback(res);
+      }
+    } catch {
+      pushToast(TRANSLATIONS[lang].serverError, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleJoinRoom = async (code: string, nickname: string) => {
+    if (!user) return;
+    setBusy(true);
+    try {
+      saveStoredNickname(nickname);
+      const res = await joinRoomFS(user.uid, code, nickname);
+      if (res.ok && res.code) {
+        saveStoredRoom(res.code);
+        setActiveRoomCode(res.code);
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set('room', res.code);
+          window.history.replaceState({}, '', url.toString());
+        } catch {
+          // ignore
+        }
+        if (res.reconnected) {
+          pushToast(TRANSLATIONS[lang].reconnectedToast, 'success');
+        }
+      } else {
+        showFeedback(res);
+      }
+    } catch {
+      pushToast(TRANSLATIONS[lang].serverError, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLeaveRoom = async () => {
+    const code = activeRoomCode;
+    setActiveRoomCode(null);
+    setRoom(null);
+    setLeaderMap(null);
+    saveStoredRoom('');
     try {
       const url = new URL(window.location.href);
       url.searchParams.delete('room');
@@ -233,73 +345,117 @@ export default function App() {
     } catch {
       // ignore
     }
+    if (code && user) {
+      try {
+        await leaveRoomFS(code, user.uid);
+      } catch {
+        // ignore
+      }
+    }
   };
 
   const handleUpdateSettings = (patch: Partial<LobbySettings>) => {
-    getSocket().emit('lobby:update', patch);
+    if (!activeRoomCode) return;
+    void updateLobbySettingsFS(activeRoomCode, patch).catch(() =>
+      pushToast(TRANSLATIONS[lang].serverError, 'error')
+    );
   };
 
   const handleAssignTeam = (targetPlayerId: string, team: PlayerTeam) => {
+    if (!activeRoomCode || !user) return;
     soundFX.click();
-    getSocket().emit('team:assign', { targetPlayerId, team });
+    void assignTeamFS(activeRoomCode, user.uid, targetPlayerId, team)
+      .then(showFeedback)
+      .catch(() => pushToast(TRANSLATIONS[lang].serverError, 'error'));
   };
 
   const handleAssignLeader = (targetPlayerId: string, team: Team) => {
+    if (!activeRoomCode || !user) return;
     soundFX.click();
-    getSocket().emit('leader:assign', { targetPlayerId, team });
+    void assignLeaderFS(activeRoomCode, user.uid, targetPlayerId, team)
+      .then(showFeedback)
+      .catch(() => pushToast(TRANSLATIONS[lang].serverError, 'error'));
   };
 
   const handleResignLeader = (targetPlayerId: string) => {
+    if (!activeRoomCode || !user) return;
     soundFX.click();
-    getSocket().emit('leader:resign', { targetPlayerId });
+    void resignLeaderFS(activeRoomCode, user.uid, targetPlayerId)
+      .then(showFeedback)
+      .catch(() => pushToast(TRANSLATIONS[lang].serverError, 'error'));
   };
 
   const handleRandomizeTeams = () => {
+    if (!activeRoomCode) return;
     soundFX.click();
-    getSocket().emit('team:randomize');
+    void randomizeTeamsFS(activeRoomCode).catch(() =>
+      pushToast(TRANSLATIONS[lang].serverError, 'error')
+    );
   };
 
   const handleRandomizeLeaders = () => {
+    if (!activeRoomCode) return;
     soundFX.click();
-    getSocket().emit('leader:randomize');
+    void randomizeLeadersFS(activeRoomCode)
+      .then(showFeedback)
+      .catch(() => pushToast(TRANSLATIONS[lang].serverError, 'error'));
   };
 
   const handleStartGame = () => {
+    if (!activeRoomCode) return;
     soundFX.flip();
-    getSocket().emit('game:start');
+    void startGameFS(activeRoomCode)
+      .then(showFeedback)
+      .catch(() => pushToast(TRANSLATIONS[lang].serverError, 'error'));
   };
 
   const handleRename = (nickname: string) => {
+    if (!activeRoomCode || !user) return;
     saveStoredNickname(nickname);
-    getSocket().emit('player:rename', { nickname });
+    void renamePlayerFS(activeRoomCode, user.uid, nickname)
+      .then(showFeedback)
+      .catch(() => pushToast(TRANSLATIONS[lang].serverError, 'error'));
   };
 
   const handleSubmitClue = (word: string, num: number, isUnlimited: boolean) => {
+    if (!activeRoomCode || !me) return;
     soundFX.click();
-    getSocket().emit('clue:submit', { word, number: num, isUnlimited });
+    void submitClueFS(activeRoomCode, me, word, num, isUnlimited)
+      .then(showFeedback)
+      .catch(() => pushToast(TRANSLATIONS[lang].serverError, 'error'));
   };
 
   const handleGuessCard = (cardIndex: number) => {
+    if (!activeRoomCode || !me) return;
     soundFX.flip();
-    getSocket().emit('card:guess', { cardIndex });
+    void guessCardFS(activeRoomCode, me, cardIndex)
+      .then(showFeedback)
+      .catch(() => pushToast(TRANSLATIONS[lang].serverError, 'error'));
   };
 
   const handleChooseBombCard = (cardIndex: number) => {
+    if (!activeRoomCode || !me) return;
     soundFX.flip();
-    getSocket().emit('bomb:choose', { cardIndex });
+    void chooseBombPenaltyCardFS(activeRoomCode, me, cardIndex, false)
+      .then(showFeedback)
+      .catch(() => pushToast(TRANSLATIONS[lang].serverError, 'error'));
   };
 
   const handleEndTurn = () => {
+    if (!activeRoomCode || !me) return;
     soundFX.click();
-    getSocket().emit('turn:end');
+    void endTurnFS(activeRoomCode, me).catch(() =>
+      pushToast(TRANSLATIONS[lang].serverError, 'error')
+    );
   };
 
   const handleNewRound = () => {
+    if (!activeRoomCode) return;
     soundFX.click();
-    getSocket().emit('round:new');
+    void returnToLobbyFS(activeRoomCode).catch(() =>
+      pushToast(TRANSLATIONS[lang].serverError, 'error')
+    );
   };
-
-  const me = room?.players.find((p) => p.id === myPlayerId) ?? null;
 
   return (
     <div className="min-h-screen bg-[#F3F1EC] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 transition-colors">
@@ -341,9 +497,13 @@ export default function App() {
       {!room && (
         <LandingScreen
           lang={lang}
+          user={user}
+          authReady={authReady}
           initialRoomCode={initialRoomFromUrl}
           initialNickname={getStoredNickname()}
           busy={busy}
+          onSignIn={handleSignIn}
+          onSignOut={handleSignOut}
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
           onError={(msg) => pushToast(msg, 'error')}

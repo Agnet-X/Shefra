@@ -1,0 +1,278 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 5 && code.matches('^[A-HJ-NP-Z2-9]{5}$');
+    }
+
+    function roomPath(roomCode) {
+      return /databases/$(database)/documents/rooms/$(roomCode);
+    }
+
+    function playerPath(roomCode, uid) {
+      return /databases/$(database)/documents/rooms/$(roomCode)/players/$(uid);
+    }
+
+    function isRoomMember(roomCode) {
+      return isVerified() && exists(playerPath(roomCode, request.auth.uid));
+    }
+
+    function isRoomHost(roomCode) {
+      return isVerified() && exists(roomPath(roomCode)) && get(roomPath(roomCode)).data.hostUid == request.auth.uid;
+    }
+
+    function isValidOptionalString(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isValidOptionalNumber(val) {
+      return val == null || val is number;
+    }
+
+    function isValidOptionalMap(val) {
+      return val == null || val is map;
+    }
+
+    function isValidSettings(settings) {
+      return settings is map
+        && settings.keys().hasAll([
+          'mode', 'turnTimerSec', 'enableReflector', 'enableBomb',
+          'enableShield', 'wordPack', 'customWords', 'startingTeamSetting'
+        ])
+        && settings.keys().hasOnly([
+          'mode', 'turnTimerSec', 'enableReflector', 'enableBomb',
+          'enableShield', 'wordPack', 'customWords', 'startingTeamSetting'
+        ])
+        && settings.mode in ['normal', 'big']
+        && settings.turnTimerSec in [0, 60, 90, 120]
+        && settings.enableReflector is bool
+        && settings.enableBomb is bool
+        && settings.enableShield is bool
+        && settings.wordPack is string && settings.wordPack.size() <= 32
+        && settings.customWords is list && settings.customWords.size() <= 200
+        && (settings.customWords.size() == 0 || (settings.customWords[0] is string && settings.customWords[0].size() <= 64))
+        && settings.startingTeamSetting in ['random', 'red', 'blue'];
+    }
+
+    function isValidRoom(data, roomCode) {
+      return data.keys().hasAll([
+          'code', 'hostUid', 'phase', 'settings', 'startingTeam', 'currentTurn',
+          'turnNumber', 'cols', 'rows', 'board', 'clueHistory', 'events',
+          'bombsRevealed', 'teamStats', 'stats', 'roundNumber', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'hostUid', 'phase', 'settings', 'startingTeam', 'currentTurn',
+          'turnNumber', 'cols', 'rows', 'board', 'currentClue', 'guessesRemaining',
+          'clueHistory', 'events', 'pendingReflect', 'bombsRevealed', 'bombChoice',
+          'turnEndsAt', 'winner', 'winReason', 'teamStats', 'stats', 'roundNumber',
+          'redLeaderUid', 'blueLeaderUid', 'createdAt', 'updatedAt'
+        ])
+        && data.code == roomCode
+        && isValidRoomCode(data.code)
+        && data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128
+        && data.phase in ['lobby', 'clue', 'guess', 'bomb_choice', 'finished']
+        && isValidSettings(data.settings)
+        && data.startingTeam in ['red', 'blue']
+        && data.currentTurn in ['red', 'blue']
+        && data.turnNumber is number && data.turnNumber >= 0 && data.turnNumber <= 1000
+        && data.cols in [5, 7]
+        && data.rows in [5, 6]
+        && data.board is list && data.board.size() <= 42
+        && (data.board.size() == 0 || data.board[0] is map)
+        && (!('currentClue' in data) || isValidOptionalMap(data.currentClue))
+        && (!('guessesRemaining' in data) || isValidOptionalNumber(data.guessesRemaining))
+        && data.clueHistory is list && data.clueHistory.size() <= 60
+        && (data.clueHistory.size() == 0 || data.clueHistory[0] is map)
+        && data.events is list && data.events.size() <= 60
+        && (data.events.size() == 0 || data.events[0] is map)
+        && (!('pendingReflect' in data) || data.pendingReflect == null || data.pendingReflect in ['red', 'blue'])
+        && data.bombsRevealed is number && data.bombsRevealed >= 0 && data.bombsRevealed <= 5
+        && (!('bombChoice' in data) || isValidOptionalMap(data.bombChoice))
+        && (!('turnEndsAt' in data) || isValidOptionalNumber(data.turnEndsAt))
+        && (!('winner' in data) || data.winner == null || data.winner in ['red', 'blue'])
+        && (!('winReason' in data) || data.winReason == null || data.winReason in ['all_revealed', 'second_bomb'])
+        && data.teamStats is map
+        && data.stats is map
+        && data.roundNumber is number && data.roundNumber >= 0 && data.roundNumber <= 1000
+        && (!('redLeaderUid' in data) || isValidOptionalString(data.redLeaderUid, 128))
+        && (!('blueLeaderUid' in data) || isValidOptionalString(data.blueLeaderUid, 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlayer(data, roomCode, playerId) {
+      return data.keys().hasAll([
+          'id', 'uid', 'roomCode', 'nickname', 'team',
+          'isLeader', 'isHost', 'connected', 'joinedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'roomCode', 'nickname', 'team',
+          'isLeader', 'isHost', 'connected', 'joinedAt', 'updatedAt'
+        ])
+        && data.id == playerId
+        && data.uid == playerId
+        && isValidId(data.id)
+        && data.roomCode == roomCode
+        && isValidRoomCode(data.roomCode)
+        && data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 16
+        && data.team in ['red', 'blue', 'spectator']
+        && data.isLeader is bool
+        && data.isHost is bool
+        && data.connected is bool
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSecretMap(data, roomCode) {
+      return data.keys().hasAll(['roomCode', 'cards', 'updatedAt'])
+        && data.keys().hasOnly(['roomCode', 'cards', 'lastSwappedIndex', 'lastSwappedAt', 'updatedAt'])
+        && data.roomCode == roomCode
+        && isValidRoomCode(data.roomCode)
+        && data.cards is list && data.cards.size() <= 42
+        && (data.cards.size() == 0 || data.cards[0] is map)
+        && (!('lastSwappedIndex' in data) || isValidOptionalNumber(data.lastSwappedIndex))
+        && (!('lastSwappedAt' in data) || isValidOptionalNumber(data.lastSwappedAt))
+        && data.updatedAt is timestamp;
+    }
+
+    function canSelfUpdateLeaderSlot(fieldBefore, fieldAfter) {
+      return fieldAfter == fieldBefore
+        || (fieldBefore == null && fieldAfter == request.auth.uid)
+        || (fieldBefore == request.auth.uid && fieldAfter == null);
+    }
+
+    // Rooms collection: addressed strictly by 5-char invite code (no listing allowed)
+    match /rooms/{roomCode} {
+      allow list: if false;
+      allow get: if isVerified() && isValidRoomCode(roomCode);
+      allow create: if isVerified()
+        && isValidRoomCode(roomCode)
+        && isValidRoom(incoming(), roomCode)
+        && incoming().hostUid == request.auth.uid
+        && incoming().phase == 'lobby'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidRoomCode(roomCode)
+        && isValidRoom(incoming(), roomCode)
+        && incoming().code == existing().code
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isRoomMember(roomCode)
+        && (
+          // Action 1: Host updates lobby settings, leaders, or returns to lobby / starts game
+          (existing().hostUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'settings', 'cols', 'rows', 'phase', 'board', 'currentClue', 'guessesRemaining',
+            'pendingReflect', 'bombChoice', 'turnEndsAt', 'winner', 'winReason', 'bombsRevealed',
+            'startingTeam', 'currentTurn', 'turnNumber', 'clueHistory', 'events',
+            'teamStats', 'stats', 'roundNumber', 'redLeaderUid', 'blueLeaderUid', 'updatedAt'
+          ]))
+          ||
+          // Action 2: Active gameplay state transition by any member of the room (locked after 'finished')
+          (existing().phase in ['clue', 'guess', 'bomb_choice'] && incoming().diff(existing()).affectedKeys().hasOnly([
+            'phase', 'currentTurn', 'turnNumber', 'board', 'currentClue', 'guessesRemaining',
+            'clueHistory', 'events', 'pendingReflect', 'bombsRevealed', 'bombChoice',
+            'turnEndsAt', 'winner', 'winReason', 'teamStats', 'stats', 'updatedAt'
+          ]))
+          ||
+          // Action 3: Self claim or resign of open Spymaster slots during lobby
+          (existing().phase == 'lobby'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['redLeaderUid', 'blueLeaderUid', 'updatedAt'])
+            && canSelfUpdateLeaderSlot(existing().redLeaderUid, incoming().redLeaderUid)
+            && canSelfUpdateLeaderSlot(existing().blueLeaderUid, incoming().blueLeaderUid))
+          ||
+          // Action 4: Host migration when current host leaves
+          (existing().hostUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'hostUid', 'updatedAt'
+          ]))
+        );
+
+      allow delete: if isRoomHost(roomCode);
+
+      // Players subcollection (Master Gate: parent room must exist)
+      match /players/{playerId} {
+        allow list: if isRoomMember(roomCode) && resource.data.roomCode == roomCode;
+        allow get: if isVerified() && isValidRoomCode(roomCode) && isValidId(playerId) && (playerId == request.auth.uid || isRoomMember(roomCode));
+
+        allow create: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(playerId)
+          && playerId == request.auth.uid
+          && existsAfter(roomPath(roomCode))
+          && isValidPlayer(incoming(), roomCode, playerId)
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().isHost == false)
+            || (getAfter(roomPath(roomCode)).data.hostUid == request.auth.uid)
+          );
+
+        allow update: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(playerId)
+          && exists(roomPath(roomCode))
+          && isValidPlayer(incoming(), roomCode, playerId)
+          && incoming().id == existing().id
+          && incoming().uid == existing().uid
+          && incoming().roomCode == existing().roomCode
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && (
+            // Self update: nickname, own team/leader in lobby, connection state
+            (playerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nickname', 'team', 'isLeader', 'connected', 'updatedAt'
+            ]) && incoming().isHost == existing().isHost)
+            ||
+            // Host update: assign team/leader/host role to any player in room
+            (isRoomHost(roomCode) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'team', 'isLeader', 'isHost', 'updatedAt'
+            ]))
+          );
+
+        allow delete: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(playerId)
+          && (playerId == request.auth.uid || isRoomHost(roomCode));
+      }
+
+      // Secret map subcollection (strictly room members, single doc 'map')
+      match /secrets/{secretDocId} {
+        allow get: if isRoomMember(roomCode) && isValidRoomCode(roomCode) && secretDocId == 'map';
+        allow list: if false;
+        allow create, update: if isRoomMember(roomCode)
+          && isValidRoomCode(roomCode)
+          && secretDocId == 'map'
+          && isValidSecretMap(incoming(), roomCode)
+          && incoming().updatedAt == request.time;
+        allow delete: if isRoomHost(roomCode) && secretDocId == 'map';
+      }
+    }
+  }
+}
