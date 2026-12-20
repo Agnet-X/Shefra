@@ -1,9 +1,10 @@
-import { ArrowLeft, ArrowRight, KeyRound, LogIn, LogOut, Plus, Users } from 'lucide-react';
+import { ArrowLeft, ArrowRight, KeyRound, LogIn, LogOut, Monitor, Plus, Smartphone, Users } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import type { Language } from '../../shared/gameTypes.ts';
 import { sanitizeNickname } from '../../shared/clueValidation.ts';
 import { TRANSLATIONS } from '../lib/i18n.ts';
+import { DEFAULT_APK_URL, DEFAULT_EXE_URL } from '../lib/updateChecker.ts';
 
 interface LandingScreenProps {
   lang: Language;
@@ -50,6 +51,9 @@ export function LandingScreen({
   }, [user]);
 
   const BackIcon = isAr ? ArrowRight : ArrowLeft;
+  const isNativeApp =
+    typeof window !== 'undefined' &&
+    Boolean(window.shefraDesktop?.isDesktop || window.shefraAndroid?.isAndroid?.());
 
   const handleSubmitCreate = (e: FormEvent) => {
     e.preventDefault();
@@ -240,6 +244,34 @@ export function LandingScreen({
                 </form>
               )}
             </>
+          )}
+
+          {!isNativeApp && (
+            <div className="mt-7 pt-5 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+              <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                {isAr ? 'حمّل التطبيق مباشرة' : 'Download the app'}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <a
+                  href={DEFAULT_EXE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-800 dark:text-slate-100 transition-colors"
+                >
+                  <Monitor className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span>{isAr ? 'ويندوز (EXE)' : 'Windows (EXE)'}</span>
+                </a>
+                <a
+                  href={DEFAULT_APK_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-800 dark:text-slate-100 transition-colors"
+                >
+                  <Smartphone className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>{isAr ? 'أندرويد (APK)' : 'Android (APK)'}</span>
+                </a>
+              </div>
+            </div>
           )}
         </section>
 
