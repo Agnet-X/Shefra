@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>شفرة — إعداد الاتصال</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: #0b1120;
+        color: #f8fafc;
+        font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
+      }
+      .card {
+        width: 100%;
+        max-width: 460px;
+        background: #111827;
+        border: 1px solid #1e293b;
+        border-radius: 20px;
+        padding: 28px;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+      }
+      .badge-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 16px;
+      }
+      .dot-red,
+      .dot-blue {
+        width: 14px;
+        height: 14px;
+        border-radius: 4px;
+      }
+      .dot-red {
+        background: #b91c1c;
+        transform: rotate(45deg);
+      }
+      .dot-blue {
+        background: #1d4ed8;
+        border-radius: 999px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 22px;
+        font-weight: 800;
+      }
+      p {
+        margin: 0 0 18px;
+        font-size: 14px;
+        line-height: 1.7;
+        color: #cbd5e1;
+      }
+      label {
+        display: block;
+        font-size: 12px;
+        font-weight: 700;
+        color: #94a3b8;
+        margin-bottom: 6px;
+      }
+      input {
+        width: 100%;
+        padding: 12px 14px;
+        border-radius: 12px;
+        border: 1px solid #334155;
+        background: #0f172a;
+        color: #ffffff;
+        font-size: 14px;
+        direction: ltr;
+        text-align: left;
+        outline: none;
+      }
+      input:focus {
+        border-color: #3b82f6;
+      }
+      .actions {
+        display: flex;
+        gap: 10px;
+        margin-top: 16px;
+      }
+      button {
+        flex: 1;
+        padding: 12px 16px;
+        border: 0;
+        border-radius: 12px;
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .primary {
+        background: #2563eb;
+        color: #ffffff;
+      }
+      .primary:hover {
+        background: #1d4ed8;
+      }
+      .secondary {
+        background: #1e293b;
+        color: #e2e8f0;
+      }
+      .secondary:hover {
+        background: #334155;
+      }
+      .err {
+        margin-top: 10px;
+        font-size: 12px;
+        color: #fb7185;
+        min-height: 18px;
+      }
+      .note {
+        margin-top: 12px;
+        font-size: 12px;
+        color: #64748b;
+        word-break: break-word;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="badge-row">
+        <span class="dot-red"></span>
+        <span class="dot-blue"></span>
+        <strong>شفرة — Shefra</strong>
+      </div>
+      <h1 id="title">تعذر الاتصال باللعبة</h1>
+      <p id="desc">
+        تأكد من اتصال الإنترنت، أو اكتب رابط موقعك على Vercel بالأسفل عشان البرنامج يتصل بيه تلقائياً كل مرة.
+      </p>
+
+      <label for="urlInput">رابط اللعبة (Vercel URL)</label>
+      <input id="urlInput" type="url" placeholder="https://shefra.vercel.app" />
+
+      <div class="actions">
+        <button class="primary" id="saveBtn">حفظ وفتح اللعبة</button>
+        <button class="secondary" id="retryBtn">إعادة المحاولة</button>
+      </div>
+
+      <div class="err" id="errMsg"></div>
+      <div class="note" id="reasonBox"></div>
+    </main>
+
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      const urlInput = document.getElementById('urlInput');
+      const errMsg = document.getElementById('errMsg');
+      const reasonBox = document.getElementById('reasonBox');
+      const titleEl = document.getElementById('title');
+      const descEl = document.getElementById('desc');
+
+      const reason = params.get('reason') || '';
+      if (reason === 'config') {
+        titleEl.textContent = 'تغيير رابط اللعبة';
+        descEl.textContent = 'اكتب رابط موقعك على Vercel بالأسفل لحفظه والاتصال به مباشرة.';
+      } else if (reason) {
+        reasonBox.textContent = reason;
+      }
+
+      if (params.get('url')) {
+        urlInput.value = params.get('url');
+      } else if (window.shefraDesktop) {
+        window.shefraDesktop.getAppUrl().then((u) => {
+          urlInput.value = u;
+        });
+      }
+
+      document.getElementById('saveBtn').addEventListener('click', async () => {
+        errMsg.textContent = '';
+        if (!window.shefraDesktop) return;
+        const res = await window.shefraDesktop.setAppUrl(urlInput.value);
+        if (!res.ok) {
+          errMsg.textContent = res.error || 'الرابط غير صحيح';
+        }
+      });
+
+      document.getElementById('retryBtn').addEventListener('click', () => {
+        if (window.shefraDesktop) window.shefraDesktop.retry();
+      });
+
+      urlInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') document.getElementById('saveBtn').click();
+      });
+    </script>
+  </body>
+</html>

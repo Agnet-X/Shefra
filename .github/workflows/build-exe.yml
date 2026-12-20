@@ -1,0 +1,64 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: 'Your live Vercel URL (e.g. https://shefra.vercel.app)'
+        required: false
+        default: ''
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/build-exe.yml'
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Configure hosted app URL
+        shell: pwsh
+        env:
+          INPUT_URL: ${{ github.event.inputs.app_url }}
+          VAR_URL: ${{ vars.SHEFRA_APP_URL }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const raw = (process.env.INPUT_URL || process.env.VAR_URL || '').trim();
+            if (!raw) process.exit(0);
+            const parsed = new URL(raw);
+            if (parsed.protocol !== 'https:') throw new Error('app_url must start with https://');
+            parsed.hash = '';
+            const clean = parsed.toString().replace(/\/+$/, '');
+            fs.writeFileSync('desktop/config.json', JSON.stringify({ appUrl: clean }, null, 2) + '\n', 'utf8');
+            console.log('Configured desktop/config.json ->', clean);
+          "
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Build Windows EXE (Installer + Portable)
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win nsis portable --publish never
+
+      - name: Upload Windows EXE artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Shefra-Windows-EXE
+          path: |
+            desktop/release/*.exe
+            !desktop/release/*.blockmap
+          if-no-files-found: error

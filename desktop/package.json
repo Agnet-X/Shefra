@@ -1,0 +1,59 @@
+{
+  "name": "shefra-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "شفرة / Shefra — Desktop Windows wrapper connected to the live hosted web app and Firebase room database",
+  "main": "main.cjs",
+  "author": "Shefra",
+  "scripts": {
+    "start": "electron .",
+    "build:exe": "electron-builder --win nsis portable"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.shefra.game",
+    "productName": "Shefra",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "error.html",
+      "config.json",
+      "icon.png"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.png",
+      "artifactName": "Shefra-${version}-${target}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "شفرة - Shefra"
+    },
+    "portable": {
+      "artifactName": "Shefra-Portable.exe"
+    }
+  }
+}
