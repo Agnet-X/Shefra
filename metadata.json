@@ -1,0 +1,6 @@
+{
+  "name": "شفرة - Shefra",
+  "description": "لعبة كلمات وتلميحات جماعية أونلاين بالفرق مع القنبلة والعاكس والحماية. Multiplayer team word-clue board game with Bomb, Reflector, and Shield rules.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

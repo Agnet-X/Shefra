@@ -1,0 +1,10 @@
+[
+  "Goalpost", "Crossbar", "Net", "Pitch", "Stadium", "Stand", "Turf", "Whistle", "Referee", "Linesman",
+  "Offside", "Penalty", "Corner", "Throw-in", "Free Kick", "Yellow Card", "Red Card", "Dribble", "Pass", "Cross",
+  "Volley", "Header", "Bicycle", "Throughball", "Counter", "Pressing", "Tackle", "Slide", "Save", "Clearance",
+  "Keeper", "Defender", "Fullback", "Centerback", "Midfielder", "Playmaker", "Winger", "Striker", "Captain", "Coach",
+  "Substitute", "Bench", "Formation", "Kickoff", "Halftime", "Extra Time", "Shootout", "Stoppage", "Equalizer", "Winner",
+  "Hattrick", "Brace", "Clean Sheet", "Derby", "Cup", "League", "Final", "Group", "Qualifiers", "Trophy",
+  "Medal", "Promotion", "Relegation", "Transfer", "Loan", "Contract", "Agent", "Camp", "Warmup", "Injury",
+  "Jersey", "Cleats", "Gloves", "Shin Guard", "Armband", "Number Ten", "Mascot", "Chant", "Tifo", "VAR"
+]
