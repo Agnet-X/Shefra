@@ -128,11 +128,8 @@ export async function testConnection(): Promise<void> {
 }
 
 export async function signInWithGoogle(): Promise<User> {
-  const startBrowserAuth =
-    typeof window !== 'undefined' ? window.shefraDesktop?.startBrowserAuth : undefined;
-
-  if (typeof startBrowserAuth === 'function') {
-    const res = await startBrowserAuth();
+  if (typeof window !== 'undefined' && typeof window.shefraDesktop?.startBrowserAuth === 'function') {
+    const res = await window.shefraDesktop.startBrowserAuth();
     if (!res.ok || !res.idToken) {
       throw new Error(res.error || 'Desktop browser sign-in cancelled or failed');
     }
@@ -141,10 +138,7 @@ export async function signInWithGoogle(): Promise<User> {
     return userCred.user;
   }
 
-  const startAndroidAuth =
-    typeof window !== 'undefined' ? window.shefraAndroid?.startBrowserAuth : undefined;
-
-  if (typeof startAndroidAuth === 'function') {
+  if (typeof window !== 'undefined' && typeof window.shefraAndroid?.startBrowserAuth === 'function') {
     const res = await new Promise<ShefraAndroidAuthResult>((resolve) => {
       const timer = setTimeout(() => {
         window.__onShefraAndroidAuth = undefined;
@@ -158,11 +152,14 @@ export async function signInWithGoogle(): Promise<User> {
       };
 
       try {
-        startAndroidAuth();
-      } catch {
+        window.shefraAndroid?.startBrowserAuth?.();
+      } catch (err) {
         clearTimeout(timer);
         window.__onShefraAndroidAuth = undefined;
-        resolve({ ok: false, error: 'android_bridge_error' });
+        resolve({
+          ok: false,
+          error: err instanceof Error ? err.message : 'android_bridge_error',
+        });
       }
     });
 
