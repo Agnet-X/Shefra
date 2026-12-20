@@ -138,7 +138,7 @@ export function LobbyScreen({
     return (
       <div
         key={p.id}
-        draggable={canManageThis}
+        draggable={canManageThis && !editingName}
         onDragStart={(e) => handleDragStart(e, p.id)}
         onDragEnd={() => {
           setDraggingId(null);

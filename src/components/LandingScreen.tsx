@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, KeyRound, LogIn, LogOut, Plus, Users } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import type { Language } from '../../shared/gameTypes.ts';
 import { sanitizeNickname } from '../../shared/clueValidation.ts';
@@ -37,13 +37,17 @@ export function LandingScreen({
   const [mode, setMode] = useState<'choice' | 'create' | 'join'>(initialRoomCode ? 'join' : 'choice');
   const [nickname, setNickname] = useState(initialNickname);
   const [roomCode, setRoomCode] = useState(initialRoomCode);
+  const hasPrefilledRef = useRef(Boolean(initialNickname));
 
   useEffect(() => {
-    if (!nickname && user?.displayName) {
+    if (!hasPrefilledRef.current && user?.displayName) {
+      hasPrefilledRef.current = true;
       const cleaned = user.displayName.trim().slice(0, 16);
-      if (cleaned.length >= 2) setNickname(cleaned);
+      if (cleaned.length >= 2) {
+        setNickname(cleaned);
+      }
     }
-  }, [user, nickname]);
+  }, [user]);
 
   const BackIcon = isAr ? ArrowRight : ArrowLeft;
 

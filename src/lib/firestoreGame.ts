@@ -369,11 +369,29 @@ export async function joinRoomFS(
   }
 
   if (existingPlayer.exists()) {
+    const existingData = existingPlayer.data() as FirestorePlayerDoc;
+    const updatePayload: Record<string, unknown> = {
+      connected: true,
+      updatedAt: serverTimestamp(),
+    };
+    if (normalizeText(nickCheck.nickname) !== normalizeText(existingData.nickname)) {
+      try {
+        const q = query(
+          collection(db, 'rooms', code, 'players'),
+          where('roomCode', '==', code),
+          limit(100)
+        );
+        const snap = await getDocs(q);
+        const players = snap.docs.map((d) => d.data() as FirestorePlayerDoc);
+        if (isUniqueNickname(players, uid, nickCheck.nickname)) {
+          updatePayload.nickname = nickCheck.nickname;
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.LIST, `rooms/${code}/players`);
+      }
+    }
     try {
-      await updateDoc(playerRef, {
-        connected: true,
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(playerRef, updatePayload);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `rooms/${code}/players/${uid}`);
     }
