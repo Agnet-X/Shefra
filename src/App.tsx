@@ -50,6 +50,7 @@ import { RulesModal } from './components/RulesModal.tsx';
 import { LandingScreen } from './components/LandingScreen.tsx';
 import { LobbyScreen } from './components/LobbyScreen.tsx';
 import { GameScreen } from './components/GameScreen.tsx';
+import { DesktopAuthBridge } from './components/DesktopAuthBridge.tsx';
 
 interface ToastItem {
   id: number;
@@ -94,6 +95,21 @@ export default function App() {
     }, 3600);
   }, []);
 
+  // Detect Electron system-browser OAuth bridge parameters
+  const desktopAuthParams = useMemo(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('desktop_auth') !== '1') return null;
+      const port = Number(params.get('port'));
+      const state = params.get('state') ?? '';
+      if (!Number.isInteger(port) || port < 1024 || port > 65535) return null;
+      if (!/^[a-f0-9]{32,128}$/i.test(state)) return null;
+      return { port, state };
+    } catch {
+      return null;
+    }
+  }, []);
+
   // Read ?room=CODE from URL on first load
   const initialRoomFromUrl = useMemo(() => {
     try {
@@ -132,7 +148,7 @@ export default function App() {
 
   // Restore last room automatically once authenticated if ?room=CODE or stored room matches
   useEffect(() => {
-    if (!authReady || !user || activeRoomCode) return;
+    if (desktopAuthParams || !authReady || !user || activeRoomCode) return;
     const saved = initialRoomFromUrl || getStoredRoom();
     const savedNick = getStoredNickname() || (user.displayName ?? '').trim().slice(0, 16);
     if (saved && saved.length === 5 && savedNick.length >= 2 && initialRoomFromUrl === saved) {
@@ -154,7 +170,7 @@ export default function App() {
           .finally(() => setBusy(false));
       }
     }
-  }, [authReady, user, activeRoomCode, initialRoomFromUrl]);
+  }, [desktopAuthParams, authReady, user, activeRoomCode, initialRoomFromUrl]);
 
   // Subscribe to Firestore room updates
   useEffect(() => {
@@ -562,6 +578,16 @@ export default function App() {
       pushToast(TRANSLATIONS[lang].serverError, 'error')
     );
   };
+
+  if (desktopAuthParams) {
+    return (
+      <DesktopAuthBridge
+        lang={lang}
+        port={desktopAuthParams.port}
+        state={desktopAuthParams.state}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#F3F1EC] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 transition-colors">

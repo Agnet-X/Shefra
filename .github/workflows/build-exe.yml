@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       app_url:
-        description: 'Your live Vercel URL (e.g. https://shefra.vercel.app)'
+        description: 'Your live Vercel URL (e.g. https://shafra-game.vercel.app)'
         required: false
         default: ''
   push:

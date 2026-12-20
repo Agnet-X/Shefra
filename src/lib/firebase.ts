@@ -2,6 +2,7 @@ import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  signInWithCredential,
   signInWithPopup,
   signOut,
   type User,
@@ -9,10 +10,27 @@ import {
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
+interface ShefraDesktopBridge {
+  isDesktop?: boolean;
+  startBrowserAuth?: () => Promise<{
+    ok: boolean;
+    idToken?: string;
+    accessToken?: string;
+    error?: string;
+  }>;
+}
+
+declare global {
+  interface Window {
+    shefraDesktop?: ShefraDesktopBridge;
+  }
+}
+
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const OperationType = {
   CREATE: 'create',
@@ -78,8 +96,36 @@ export async function testConnection(): Promise<void> {
 }
 
 export async function signInWithGoogle(): Promise<User> {
+  const startBrowserAuth =
+    typeof window !== 'undefined' ? window.shefraDesktop?.startBrowserAuth : undefined;
+
+  if (typeof startBrowserAuth === 'function') {
+    const res = await startBrowserAuth();
+    if (!res.ok || !res.idToken) {
+      throw new Error(res.error || 'Desktop browser sign-in cancelled or failed');
+    }
+    const cred = GoogleAuthProvider.credential(res.idToken, res.accessToken);
+    const userCred = await signInWithCredential(auth, cred);
+    return userCred.user;
+  }
+
   const res = await signInWithPopup(auth, googleProvider);
   return res.user;
+}
+
+export async function signInWithGoogleForBrowserBridge(): Promise<{
+  idToken: string;
+  accessToken?: string;
+}> {
+  const res = await signInWithPopup(auth, googleProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(res);
+  if (!credential?.idToken) {
+    throw new Error('Google ID token missing');
+  }
+  return {
+    idToken: credential.idToken,
+    accessToken: credential.accessToken,
+  };
 }
 
 export async function signOutGoogle(): Promise<void> {
